@@ -1,0 +1,49 @@
+name: wer
+description: A new Flutter project.
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.1.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  firebase_core: ^4.4.0
+  firebase_auth: ^6.1.4
+  cloud_firestore: ^6.1.2
+  just_audio: ^0.10.5
+  audio_service: ^0.18.0
+  permission_handler: ^11.0.0
+  file_picker: ^8.0.0
+  cupertino_icons: ^1.0.8
+  shared_preferences: ^2.2.2
+  audio_metadata_reader: ^1.4.2
+  firebase_storage: ^13.0.6
+  image_cropper: ^8.0.1
+  google_fonts: ^6.2.1          # Syne + DM Sans fonts
+  flutter_animate: ^4.5.0       # Easy animations
+  glassmorphism: ^3.0.0         # Glass effect widgets
+  cached_network_image: ^3.3.1  # Smooth image loading
+  shimmer: ^3.0.0
+  lottie: ^3.1.0
+  ffmpeg_kit_flutter_new: ^4.1.0
+  path_provider: ^2.1.2
+  flutter_image_compress: ^2.1.0
+  image_picker: ^1.0.7
+  timeago: ^3.6.0
+  firebase_messaging: ^16.1.1
+  supabase_flutter: ^2.3.0
+  http: ^1.2.0
+  google_sign_in: ^6.2.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+
+  assets:  
+    - assets/images/cowrie.png

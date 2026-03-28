@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "379021016779",
+    "project_id": "wer-app-24489",
+    "storage_bucket": "wer-app-24489.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:379021016779:android:3ddb6768076797d534e54e",
+        "android_client_info": {
+          "package_name": "com.example.wer"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBBe2A67APhIGvVe1vS1aIydRPAhVQQzOo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
