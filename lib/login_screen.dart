@@ -63,7 +63,6 @@ class AccountStorage {
         _key, jsonEncode(list.map((a) => a.toJson()).toList()));
   }
 
-  // ✅ ADDED: remove account by uid
   static Future<void> remove(String uid) async {
     final prefs = await SharedPreferences.getInstance();
     final list = await loadAll();
@@ -93,6 +92,9 @@ class _LoginScreenState extends State<LoginScreen>
   bool _showAccountPicker = false;
   String? _switchingUid;
 
+  // dropdown selected value
+  String? _selectedEmail;
+
   late AnimationController _fadeCtrl;
   late Animation<double> _fadeAnim;
 
@@ -101,8 +103,7 @@ class _LoginScreenState extends State<LoginScreen>
     super.initState();
     _fadeCtrl = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 500));
-    _fadeAnim =
-        CurvedAnimation(parent: _fadeCtrl, curve: Curves.easeOut);
+    _fadeAnim = CurvedAnimation(parent: _fadeCtrl, curve: Curves.easeOut);
     _initAccounts();
   }
 
@@ -138,8 +139,8 @@ class _LoginScreenState extends State<LoginScreen>
           password: savedPassword,
         );
         if (mounted) {
-          Navigator.pushReplacement(context,
-              MaterialPageRoute(builder: (_) => HomeScreen()));
+          Navigator.pushReplacement(
+              context, MaterialPageRoute(builder: (_) => HomeScreen()));
         }
       } catch (_) {
         setState(() => _isLoading = false);
@@ -308,8 +309,8 @@ class _LoginScreenState extends State<LoginScreen>
       }
     } catch (e) {
       setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Google sign-in failed: $e')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Google sign-in failed: $e')));
     }
   }
 
@@ -333,6 +334,7 @@ class _LoginScreenState extends State<LoginScreen>
     );
   }
 
+  // ─── Account Picker (unchanged) ──────────────────────────────────────────
   Widget _buildAccountPicker() {
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
@@ -363,11 +365,13 @@ class _LoginScreenState extends State<LoginScreen>
           const SizedBox(height: 12),
           _glassButton(
             onTap: () => Navigator.push(context,
-                MaterialPageRoute(builder: (_) => const SignupScreen())),
+                    MaterialPageRoute(builder: (_) => const SignupScreen()))
+                .then((_) => _initAccounts()),
             child: const Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.add_circle_outline, color: Color(0xFFD4A017), size: 18),
+                Icon(Icons.add_circle_outline,
+                    color: Color(0xFFD4A017), size: 18),
                 SizedBox(width: 8),
                 Text('Add Account',
                     style: TextStyle(
@@ -390,6 +394,7 @@ class _LoginScreenState extends State<LoginScreen>
     );
   }
 
+  // ─── Login Form — with email dropdown ────────────────────────────────────
   Widget _buildLoginForm() {
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
@@ -397,6 +402,8 @@ class _LoginScreenState extends State<LoginScreen>
       child: Column(
         children: [
           const SizedBox(height: 32),
+
+          // Logo
           ShaderMask(
             shaderCallback: (b) => const LinearGradient(
                     colors: [Color(0xFFFFD166), Color(0xFFD4A017)])
@@ -412,14 +419,45 @@ class _LoginScreenState extends State<LoginScreen>
           const Text('East African Music Platform',
               style: TextStyle(color: Color(0xFFB08040), fontSize: 13)),
           const SizedBox(height: 36),
+
           _GlassCard(
             child: Column(children: [
+
+              // ── Email dropdown (only if saved accounts exist) ──────────
+              if (_savedAccounts.isNotEmpty) ...[
+                _SavedEmailDropdown(
+                  accounts: _savedAccounts,
+                  selectedEmail: _selectedEmail,
+                  onSelect: (email) {
+                    setState(() => _selectedEmail = email);
+                    _emailController.text = email;
+                    // auto-focus password field
+                    FocusScope.of(context).nextFocus();
+                  },
+                ),
+                const SizedBox(height: 10),
+                Row(children: [
+                  const Expanded(child: Divider(color: Color(0xFF3D2000))),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 10),
+                    child: Text('or type manually',
+                        style: TextStyle(
+                            color: Color(0xFF8B6020), fontSize: 11)),
+                  ),
+                  const Expanded(child: Divider(color: Color(0xFF3D2000))),
+                ]),
+                const SizedBox(height: 10),
+              ],
+
+              // ── Email field ─────────────────────────────────────────────
               _glassField(
                 controller: _emailController,
                 hint: 'Email',
                 icon: Icons.email_outlined,
               ),
               const SizedBox(height: 14),
+
+              // ── Password field ──────────────────────────────────────────
               _glassField(
                 controller: _passwordController,
                 hint: 'Password',
@@ -433,19 +471,20 @@ class _LoginScreenState extends State<LoginScreen>
                     color: const Color(0xFF8B6020),
                     size: 20,
                   ),
-                  onPressed: () => setState(
-                      () => _isPasswordVisible = !_isPasswordVisible),
+                  onPressed: () =>
+                      setState(() => _isPasswordVisible = !_isPasswordVisible),
                 ),
               ),
               const SizedBox(height: 10),
+
+              // ── Remember me ─────────────────────────────────────────────
               Row(children: [
                 SizedBox(
                   width: 24,
                   height: 24,
                   child: Checkbox(
                     value: _rememberMe,
-                    onChanged: (v) =>
-                        setState(() => _rememberMe = v ?? false),
+                    onChanged: (v) => setState(() => _rememberMe = v ?? false),
                     activeColor: const Color(0xFFD4A017),
                     checkColor: Colors.black,
                     side: const BorderSide(color: Color(0xFF8B6020)),
@@ -455,38 +494,73 @@ class _LoginScreenState extends State<LoginScreen>
                 ),
                 const SizedBox(width: 8),
                 const Text('Remember Me',
-                    style: TextStyle(color: Color(0xFF8B6020), fontSize: 13)),
+                    style: TextStyle(
+                        color: Color(0xFF8B6020), fontSize: 13)),
               ]),
             ]),
           ),
+
           const SizedBox(height: 20),
+
+          // ── Login button ─────────────────────────────────────────────────
           _goldButton(
             onTap: _isLoading ? null : _login,
             label: 'Login',
             isLoading: _isLoading,
           ),
           const SizedBox(height: 10),
+
+          // ── Instant account ──────────────────────────────────────────────
           _glassButton(
             onTap: _isLoading ? null : _autoSignup,
-            child: const Text('Instant Account (No Typing)',
-                style: TextStyle(
-                    color: Color(0xFFD4A017),
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14)),
+            child: const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.bolt_outlined,
+                    color: Color(0xFFD4A017), size: 18),
+                SizedBox(width: 8),
+                Text('Instant Account (No Typing)',
+                    style: TextStyle(
+                        color: Color(0xFFD4A017),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14)),
+              ],
+            ),
           ),
           const SizedBox(height: 16),
+
+          // ── Back to saved accounts ───────────────────────────────────────
           if (_savedAccounts.isNotEmpty)
             TextButton(
               onPressed: () => setState(() => _showAccountPicker = true),
-              child: const Text('← Saved accounts',
-                  style: TextStyle(color: Color(0xFF8B6020), fontSize: 13)),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.people_outline,
+                      color: Color(0xFF8B6020), size: 15),
+                  SizedBox(width: 6),
+                  Text('Saved accounts',
+                      style: TextStyle(
+                          color: Color(0xFF8B6020), fontSize: 13)),
+                ],
+              ),
             ),
+
           TextButton(
             onPressed: () => Navigator.push(context,
                 MaterialPageRoute(builder: (_) => const SignupScreen())),
-            child: const Text("Don't have an account? Sign Up",
-                style: TextStyle(color: Color(0xFFD4A017))),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.person_add_outlined,
+                    color: Color(0xFFD4A017), size: 15),
+                SizedBox(width: 6),
+                Text("Don't have an account? Sign Up",
+                    style: TextStyle(color: Color(0xFFD4A017))),
+              ],
+            ),
           ),
+
           const SizedBox(height: 12),
           _SocialSignInRow(onGoogle: _googleSignIn),
           const SizedBox(height: 32),
@@ -513,24 +587,28 @@ class _LoginScreenState extends State<LoginScreen>
           decoration: InputDecoration(
             hintText: hint,
             hintStyle: const TextStyle(color: Color(0xFF8B6020)),
-            prefixIcon: Icon(icon, color: const Color(0xFFD4A017), size: 20),
+            prefixIcon:
+                Icon(icon, color: const Color(0xFFD4A017), size: 20),
             suffixIcon: suffix,
             filled: true,
             fillColor: Colors.white.withOpacity(0.07),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+              borderSide:
+                  BorderSide(color: Colors.white.withOpacity(0.12)),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+              borderSide:
+                  BorderSide(color: Colors.white.withOpacity(0.12)),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: Color(0xFFD4A017), width: 1.5),
+              borderSide: const BorderSide(
+                  color: Color(0xFFD4A017), width: 1.5),
             ),
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16, vertical: 14),
           ),
         ),
       ),
@@ -538,7 +616,9 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   Widget _goldButton(
-      {VoidCallback? onTap, required String label, bool isLoading = false}) {
+      {VoidCallback? onTap,
+      required String label,
+      bool isLoading = false}) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -586,8 +666,8 @@ class _LoginScreenState extends State<LoginScreen>
             decoration: BoxDecoration(
               color: Colors.white.withOpacity(0.07),
               borderRadius: BorderRadius.circular(30),
-              border:
-                  Border.all(color: const Color(0xFFD4A017).withOpacity(0.4)),
+              border: Border.all(
+                  color: const Color(0xFFD4A017).withOpacity(0.4)),
             ),
             child: Center(child: child),
           ),
@@ -597,7 +677,126 @@ class _LoginScreenState extends State<LoginScreen>
   }
 }
 
-// ─── Account Picker Card ───────────────────────────────────────────────────
+// ─── Saved Email Dropdown ─────────────────────────────────────────────────
+// Shows inside the login form — tap an account to prefill email field
+class _SavedEmailDropdown extends StatelessWidget {
+  final List<SavedAccount> accounts;
+  final String? selectedEmail;
+  final ValueChanged<String> onSelect;
+
+  const _SavedEmailDropdown({
+    required this.accounts,
+    required this.selectedEmail,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: Container(
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.07),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+                color: selectedEmail != null
+                    ? const Color(0xFFD4A017).withOpacity(0.5)
+                    : Colors.white.withOpacity(0.12)),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              isExpanded: true,
+              dropdownColor: const Color(0xFF1A0A00),
+              value: selectedEmail,
+              icon: const Icon(Icons.keyboard_arrow_down,
+                  color: Color(0xFFD4A017), size: 20),
+              hint: const Row(children: [
+                Icon(Icons.people_outline,
+                    color: Color(0xFFD4A017), size: 18),
+                SizedBox(width: 10),
+                Text('Choose saved account',
+                    style: TextStyle(
+                        color: Color(0xFF8B6020), fontSize: 14)),
+              ]),
+              items: accounts.map((a) {
+                return DropdownMenuItem<String>(
+                  value: a.email,
+                  child: Row(children: [
+                    // Avatar
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: const LinearGradient(colors: [
+                          Color(0xFFFFD166),
+                          Color(0xFF7B2FBE)
+                        ]),
+                        border: Border.all(
+                            color: const Color(0xFFD4A017).withOpacity(0.4),
+                            width: 1.2),
+                      ),
+                      child: a.avatarUrl != null
+                          ? ClipOval(
+                              child: Image.network(a.avatarUrl!,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) =>
+                                      _initials(a.displayName)))
+                          : _initials(a.displayName),
+                    ),
+                    const SizedBox(width: 10),
+                    // Name + email
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(a.displayName,
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis),
+                          Text(a.email,
+                              style: const TextStyle(
+                                  color: Color(0xFF8B6020), fontSize: 11),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis),
+                        ],
+                      ),
+                    ),
+                    // Artist badge
+                    if (a.isArtist)
+                      const Text('🎤', style: TextStyle(fontSize: 13)),
+                  ]),
+                );
+              }).toList(),
+              onChanged: (val) {
+                if (val != null) onSelect(val);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _initials(String name) => Center(
+        child: Text(
+          name.isNotEmpty ? name[0].toUpperCase() : 'W',
+          style: const TextStyle(
+              color: Colors.black,
+              fontWeight: FontWeight.w800,
+              fontSize: 14),
+        ),
+      );
+}
+
+// ─── Account Picker Card (unchanged) ──────────────────────────────────────
 class _AccountPickerCard extends StatelessWidget {
   final SavedAccount account;
   final bool isSwitching;
@@ -621,9 +820,11 @@ class _AccountPickerCard extends StatelessWidget {
             filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(isSwitching ? 0.12 : 0.07),
+                color: Colors.white
+                    .withOpacity(isSwitching ? 0.12 : 0.07),
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(
                     color: const Color(0xFFD4A017)
@@ -641,8 +842,10 @@ class _AccountPickerCard extends StatelessWidget {
                   height: 48,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    gradient: const LinearGradient(
-                        colors: [Color(0xFFFFD166), Color(0xFF7B2FBE)]),
+                    gradient: const LinearGradient(colors: [
+                      Color(0xFFFFD166),
+                      Color(0xFF7B2FBE)
+                    ]),
                     border: Border.all(
                         color: const Color(0xFFD4A017).withOpacity(0.5),
                         width: 1.5),
@@ -678,7 +881,8 @@ class _AccountPickerCard extends StatelessWidget {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 8, vertical: 2),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFD4A017).withOpacity(0.15),
+                                color: const Color(0xFFD4A017)
+                                    .withOpacity(0.15),
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
                                     color: const Color(0xFFD4A017)
@@ -713,12 +917,14 @@ class _AccountPickerCard extends StatelessWidget {
         child: Text(
           name.isNotEmpty ? name[0].toUpperCase() : 'W',
           style: const TextStyle(
-              color: Colors.black, fontWeight: FontWeight.w800, fontSize: 18),
+              color: Colors.black,
+              fontWeight: FontWeight.w800,
+              fontSize: 18),
         ),
       );
 }
 
-// ─── Password Prompt Bottom Sheet ─────────────────────────────────────────
+// ─── Password Prompt Bottom Sheet (unchanged) ─────────────────────────────
 class _PasswordPromptSheet extends StatefulWidget {
   final SavedAccount account;
   final TextEditingController controller;
@@ -752,7 +958,8 @@ class _PasswordPromptSheetState extends State<_PasswordPromptSheet> {
               color: Colors.white.withOpacity(0.08),
               borderRadius:
                   const BorderRadius.vertical(top: Radius.circular(28)),
-              border: Border.all(color: Colors.white.withOpacity(0.12)),
+              border:
+                  Border.all(color: Colors.white.withOpacity(0.12)),
             ),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Container(
@@ -779,7 +986,8 @@ class _PasswordPromptSheetState extends State<_PasswordPromptSheet> {
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
                   hintText: 'Password',
-                  hintStyle: const TextStyle(color: Color(0xFF8B6020)),
+                  hintStyle:
+                      const TextStyle(color: Color(0xFF8B6020)),
                   filled: true,
                   fillColor: Colors.white.withOpacity(0.07),
                   border: OutlineInputBorder(
@@ -792,7 +1000,8 @@ class _PasswordPromptSheetState extends State<_PasswordPromptSheet> {
                             : Icons.visibility_outlined,
                         color: const Color(0xFF8B6020),
                         size: 20),
-                    onPressed: () => setState(() => _obscure = !_obscure),
+                    onPressed: () =>
+                        setState(() => _obscure = !_obscure),
                   ),
                 ),
               ),
@@ -824,7 +1033,7 @@ class _PasswordPromptSheetState extends State<_PasswordPromptSheet> {
   }
 }
 
-// ─── Social Sign-In Row ────────────────────────────────────────────────────
+// ─── Social Sign-In Row (unchanged) ───────────────────────────────────────
 class _SocialSignInRow extends StatelessWidget {
   final VoidCallback onGoogle;
   const _SocialSignInRow({required this.onGoogle});
@@ -857,8 +1066,8 @@ class _SocialSignInRow extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: Colors.white.withOpacity(0.07),
                     borderRadius: BorderRadius.circular(14),
-                    border:
-                        Border.all(color: Colors.white.withOpacity(0.12)),
+                    border: Border.all(
+                        color: Colors.white.withOpacity(0.12)),
                   ),
                   child: const Row(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -885,9 +1094,8 @@ class _SocialSignInRow extends StatelessWidget {
         Expanded(
           child: GestureDetector(
             onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                      content: Text('Apple Sign-In coming soon')));
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                  content: Text('Apple Sign-In coming soon')));
             },
             child: ClipRRect(
               borderRadius: BorderRadius.circular(14),
@@ -898,8 +1106,8 @@ class _SocialSignInRow extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: Colors.white.withOpacity(0.07),
                     borderRadius: BorderRadius.circular(14),
-                    border:
-                        Border.all(color: Colors.white.withOpacity(0.12)),
+                    border: Border.all(
+                        color: Colors.white.withOpacity(0.12)),
                   ),
                   child: const Row(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -923,7 +1131,7 @@ class _SocialSignInRow extends StatelessWidget {
   }
 }
 
-// ─── Glass Card ───────────────────────────────────────────────────────────
+// ─── Glass Card (unchanged) ───────────────────────────────────────────────
 class _GlassCard extends StatelessWidget {
   final Widget child;
   const _GlassCard({required this.child});
@@ -948,7 +1156,7 @@ class _GlassCard extends StatelessWidget {
   }
 }
 
-// ─── Ambient Background ───────────────────────────────────────────────────
+// ─── Ambient Background (unchanged) ──────────────────────────────────────
 class _AmbientBackground extends StatelessWidget {
   const _AmbientBackground();
 

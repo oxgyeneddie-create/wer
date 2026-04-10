@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'main.dart';
+import 'globals.dart';
 import 'supabase_service.dart';
 
 class DMScreen extends StatefulWidget {

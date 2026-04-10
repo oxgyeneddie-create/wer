@@ -8,6 +8,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'theme.dart';
 import 'main.dart' show audioHandler, globalAlbumArts;
+import 'globals.dart';
 
 // ─────────────────────────────────────────────────────────────
 //  CLIENT

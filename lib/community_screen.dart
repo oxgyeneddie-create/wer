@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:ui';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
@@ -12,6 +11,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:timeago/timeago.dart' as timeago;
 import 'theme.dart';
+import 'supabase_service.dart';
 
 // ─────────────────────────────────────────────────────────────
 //  COMMUNITY SCREEN — Shell with tabs
@@ -193,7 +193,7 @@ class _GlassIcon extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  SEARCH BAR
+//  SEARCH BAR — now queries Supabase users
 // ─────────────────────────────────────────────────────────────
 class _SearchBar extends StatefulWidget {
   final bool isDark;
@@ -215,14 +215,10 @@ class _SearchBarState extends State<_SearchBar> {
       return;
     }
     setState(() => _loading = true);
-    final snap = await FirebaseFirestore.instance
-        .collection('users')
-        .where('displayName', isGreaterThanOrEqualTo: query)
-        .where('displayName', isLessThanOrEqualTo: '$query\uf8ff')
-        .limit(10)
-        .get();
+    // ✅ FIX: search Supabase users, not Firestore
+    final results = await UserService.searchUsers(query.trim());
     setState(() {
-      _results = snap.docs.map((d) => {'id': d.id, ...d.data()}).toList();
+      _results = results;
       _loading = false;
     });
   }
@@ -280,7 +276,7 @@ class _SearchBarState extends State<_SearchBar> {
             margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             decoration: BoxDecoration(
               color: isDark
-                  ? Color(0xFF1A0A2E).withOpacity(0.95)
+                  ? const Color(0xFF1A0A2E).withOpacity(0.95)
                   : Colors.white.withOpacity(0.95),
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
@@ -288,25 +284,29 @@ class _SearchBarState extends State<_SearchBar> {
             ),
             child: Column(
               children: _results.map((user) {
+                // ✅ FIX: Supabase uses snake_case fields
+                final photoUrl = user['photo_url'] as String?;
+                final displayName = user['display_name'] ?? 'Unknown';
+                final isArtist = user['is_artist'] == true;
                 return ListTile(
                   leading: CircleAvatar(
                     backgroundColor: WerColors.purple.withOpacity(0.3),
-                    backgroundImage: user['photoUrl'] != null
-                        ? CachedNetworkImageProvider(user['photoUrl'])
+                    backgroundImage: photoUrl != null
+                        ? CachedNetworkImageProvider(photoUrl)
                         : null,
-                    child: user['photoUrl'] == null
+                    child: photoUrl == null
                         ? Text(
-                            (user['displayName'] ?? 'U')[0].toUpperCase(),
+                            displayName[0].toUpperCase(),
                             style: const TextStyle(color: WerColors.gold),
                           )
                         : null,
                   ),
-                  title: Text(user['displayName'] ?? 'Unknown',
+                  title: Text(displayName,
                       style: TextStyle(
                           color: isDark ? Colors.white : Colors.black87,
                           fontWeight: FontWeight.w600)),
                   subtitle: Text(
-                      user['isArtist'] == true ? '🎵 Artist' : '🎧 Listener',
+                      isArtist ? '🎵 Artist' : '🎧 Listener',
                       style: TextStyle(
                           color: isDark
                               ? WerColors.darkTextSub
@@ -327,7 +327,7 @@ class _SearchBarState extends State<_SearchBar> {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  STORIES ROW
+//  STORIES ROW — reads from Firestore (metadata only, image from R2)
 // ─────────────────────────────────────────────────────────────
 class _StoriesRow extends StatelessWidget {
   final bool isDark;
@@ -355,7 +355,6 @@ class _StoriesRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             itemCount: stories.length + 1,
             itemBuilder: (context, i) {
-              // ── Add Story button ──────────────────────────
               if (i == 0) {
                 return GestureDetector(
                   onTap: () => _openStoryComposer(context),
@@ -394,7 +393,6 @@ class _StoriesRow extends StatelessWidget {
                 );
               }
 
-              // ── Story bubble ──────────────────────────────
               final story =
                   stories[i - 1].data() as Map<String, dynamic>;
               final isOwn = story['userId'] == user?.uid;
@@ -429,18 +427,17 @@ class _StoriesRow extends StatelessWidget {
                         padding: const EdgeInsets.all(2.5),
                         child: CircleAvatar(
                           backgroundColor: isDark
-                              ? Color(0xFF1A0A2E)
+                              ? const Color(0xFF1A0A2E)
                               : Colors.white,
-                          backgroundImage: story['photoUrl'] != null
-                              ? CachedNetworkImageProvider(
-                                  story['imageUrl'] ?? story['photoUrl'])
-                              : null,
-                          child: story['imageUrl'] == null
+                          backgroundImage: story['imageUrl'] != null
+                              ? CachedNetworkImageProvider(story['imageUrl'])
+                              : story['photoUrl'] != null
+                                  ? CachedNetworkImageProvider(story['photoUrl'])
+                                  : null,
+                          child: (story['imageUrl'] == null && story['photoUrl'] == null)
                               ? Text(
-                                  (story['displayName'] ?? 'U')[0]
-                                      .toUpperCase(),
-                                  style:
-                                      const TextStyle(color: WerColors.gold),
+                                  (story['displayName'] ?? 'U')[0].toUpperCase(),
+                                  style: const TextStyle(color: WerColors.gold),
                                 )
                               : null,
                         ),
@@ -485,7 +482,7 @@ class _StoriesRow extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  STORY COMPOSER
+//  STORY COMPOSER — now reads user from Supabase
 // ─────────────────────────────────────────────────────────────
 class _StoryComposer extends StatefulWidget {
   const _StoryComposer();
@@ -530,25 +527,25 @@ class _StoryComposerState extends State<_StoryComposer> {
     try {
       String? imageUrl;
       if (_image != null) {
-        final ref = FirebaseStorage.instance
-            .ref('stories/${user!.uid}/${DateTime.now().millisecondsSinceEpoch}.jpg');
-        await ref.putFile(_image!,
-            SettableMetadata(
-                contentType: 'image/jpeg',
-                cacheControl: 'public, max-age=86400'));
-        imageUrl = await ref.getDownloadURL();
+        final ts = DateTime.now().millisecondsSinceEpoch;
+        imageUrl = await R2Service.upload(
+          file: _image!,
+          folder: 'stories',
+          fileName: '${user!.uid}_$ts.jpg',
+          contentType: 'image/jpeg',
+        );
+        if (imageUrl == null) throw Exception('Story image upload failed');
       }
 
-      final userDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(user!.uid)
-          .get();
-      final userData = userDoc.data() ?? {};
+      // ✅ FIX: read user data from Supabase (snake_case fields)
+      final userData = await UserService.getUser(user!.uid);
+      final displayName = userData?['display_name'] ?? user!.displayName ?? 'User';
+      final photoUrl = userData?['photo_url'] as String?;
 
       await FirebaseFirestore.instance.collection('stories').add({
         'userId': user!.uid,
-        'displayName': userData['displayName'] ?? 'User',
-        'photoUrl': userData['photoUrl'],
+        'displayName': displayName,
+        'photoUrl': photoUrl,
         'imageUrl': imageUrl,
         'text': _textCtrl.text.trim(),
         'songId': _songId,
@@ -571,12 +568,11 @@ class _StoryComposerState extends State<_StoryComposer> {
     return Container(
       height: MediaQuery.of(context).size.height * 0.85,
       decoration: BoxDecoration(
-        color: isDark ? Color(0xFF1A0A2E) : Colors.white,
+        color: isDark ? const Color(0xFF1A0A2E) : Colors.white,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
       child: Column(
         children: [
-          // Handle
           Container(
             margin: const EdgeInsets.only(top: 12),
             width: 40,
@@ -628,7 +624,6 @@ class _StoryComposerState extends State<_StoryComposer> {
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Column(
                 children: [
-                  // Image picker
                   GestureDetector(
                     onTap: _pickImage,
                     child: Container(
@@ -666,7 +661,6 @@ class _StoryComposerState extends State<_StoryComposer> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Text input
                   TextField(
                     controller: _textCtrl,
                     maxLines: 3,
@@ -688,7 +682,6 @@ class _StoryComposerState extends State<_StoryComposer> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Song tag (optional)
                   _SongTagPicker(
                     isDark: isDark,
                     onPicked: (id, title) =>
@@ -737,7 +730,6 @@ class _StoryViewScreen extends StatelessWidget {
                 ),
               ),
 
-            // Gradient overlay
             Container(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
@@ -752,7 +744,6 @@ class _StoryViewScreen extends StatelessWidget {
               ),
             ),
 
-            // Top bar
             SafeArea(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -797,7 +788,6 @@ class _StoryViewScreen extends StatelessWidget {
               ),
             ),
 
-            // Bottom content
             Positioned(
               bottom: 40,
               left: 20,
@@ -899,6 +889,9 @@ class _SongTagPicker extends StatelessWidget {
   }
 }
 
+// ─────────────────────────────────────────────────────────────
+//  SONG PICKER SHEET — reads from Supabase
+// ─────────────────────────────────────────────────────────────
 class _SongPickerSheet extends StatelessWidget {
   final bool isDark;
   final Function(String, String) onPicked;
@@ -909,7 +902,7 @@ class _SongPickerSheet extends StatelessWidget {
     return Container(
       height: 400,
       decoration: BoxDecoration(
-        color: isDark ? Color(0xFF1A0A2E) : Colors.white,
+        color: isDark ? const Color(0xFF1A0A2E) : Colors.white,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: Column(
@@ -930,31 +923,32 @@ class _SongPickerSheet extends StatelessWidget {
                     color: WerColors.gold,
                     fontSize: 16)),
           ),
+          // ✅ FIX: read from Supabase via StreamBuilder
           Expanded(
-            child: StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('songs')
-                  .limit(30)
-                  .snapshots(),
+            child: StreamBuilder<List<Map<String, dynamic>>>(
+              stream: SongService.streamAllSongs(),
               builder: (ctx, snap) {
                 if (!snap.hasData) return const Center(
                     child: CircularProgressIndicator(color: WerColors.gold));
+                final songs = snap.data!.take(30).toList();
                 return ListView(
-                  children: snap.data!.docs.map((doc) {
-                    final d = doc.data() as Map<String, dynamic>;
+                  children: songs.map((song) {
                     return ListTile(
                       leading: const Icon(Icons.music_note,
                           color: WerColors.gold),
-                      title: Text(d['title'] ?? 'Unknown',
+                      title: Text(song['title'] ?? 'Unknown',
                           style: TextStyle(
                               color: isDark ? Colors.white : Colors.black87)),
-                      subtitle: Text(d['artist'] ?? '',
+                      subtitle: Text(song['artist'] ?? '',
                           style: TextStyle(
                               color: isDark
                                   ? WerColors.darkTextSub
                                   : Colors.black45)),
                       onTap: () {
-                        onPicked(doc.id, d['title'] ?? 'Unknown');
+                        onPicked(
+                          song['id'].toString(),
+                          song['title'] ?? 'Unknown',
+                        );
                         Navigator.pop(ctx);
                       },
                     );
@@ -970,7 +964,7 @@ class _SongPickerSheet extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  FEED TAB
+//  FEED TAB — reads from Firestore (post metadata)
 // ─────────────────────────────────────────────────────────────
 class _FeedTab extends StatelessWidget {
   final bool isDark;
@@ -1075,7 +1069,6 @@ class _PostCardState extends State<_PostCard> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── Header ──────────────────────────────────
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
                 child: Row(
@@ -1121,7 +1114,6 @@ class _PostCardState extends State<_PostCard> {
                 ),
               ),
 
-              // ── Text ────────────────────────────────────
               if (d['text'] != null && d['text'].toString().isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
@@ -1131,7 +1123,6 @@ class _PostCardState extends State<_PostCard> {
                           fontSize: 14)),
                 ),
 
-              // ── Image ────────────────────────────────────
               if (d['imageUrl'] != null)
                 ClipRRect(
                   borderRadius: const BorderRadius.vertical(
@@ -1144,7 +1135,6 @@ class _PostCardState extends State<_PostCard> {
                   ),
                 ),
 
-              // ── Song tag ─────────────────────────────────
               if (d['songTitle'] != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
@@ -1171,13 +1161,11 @@ class _PostCardState extends State<_PostCard> {
                   ),
                 ),
 
-              // ── Actions ──────────────────────────────────
               Padding(
                 padding:
                     const EdgeInsets.fromLTRB(14, 10, 14, 12),
                 child: Row(
                   children: [
-                    // Like
                     GestureDetector(
                       onTap: () => _toggleLike(
                           widget.docId, likes, user?.uid ?? ''),
@@ -1202,7 +1190,6 @@ class _PostCardState extends State<_PostCard> {
                       ]),
                     ),
                     const SizedBox(width: 20),
-                    // Comment
                     GestureDetector(
                       onTap: () => setState(
                           () => _showComments = !_showComments),
@@ -1230,7 +1217,6 @@ class _PostCardState extends State<_PostCard> {
                       ]),
                     ),
                     const SizedBox(width: 20),
-                    // Share
                     GestureDetector(
                       onTap: () {},
                       child: Icon(Icons.share_outlined,
@@ -1242,7 +1228,6 @@ class _PostCardState extends State<_PostCard> {
                 ),
               ),
 
-              // ── Comments section ─────────────────────────
               if (_showComments)
                 _CommentsSection(
                     postId: widget.docId, isDark: isDark),
@@ -1266,7 +1251,7 @@ class _PostCardState extends State<_PostCard> {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  COMMENTS SECTION (threaded)
+//  COMMENTS SECTION
 // ─────────────────────────────────────────────────────────────
 class _CommentsSection extends StatefulWidget {
   final String postId;
@@ -1288,11 +1273,10 @@ class _CommentsSectionState extends State<_CommentsSection> {
     final text = _ctrl.text.trim();
     if (text.isEmpty || user == null) return;
 
-    final userDoc = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(user!.uid)
-        .get();
-    final userData = userDoc.data() ?? {};
+    // ✅ FIX: read from Supabase (snake_case)
+    final userData = await UserService.getUser(user!.uid);
+    final displayName = userData?['display_name'] ?? user!.displayName ?? 'User';
+    final photoUrl = userData?['photo_url'] as String?;
 
     await FirebaseFirestore.instance
         .collection('posts')
@@ -1300,8 +1284,8 @@ class _CommentsSectionState extends State<_CommentsSection> {
         .collection('comments')
         .add({
       'userId': user!.uid,
-      'displayName': userData['displayName'] ?? 'User',
-      'photoUrl': userData['photoUrl'],
+      'displayName': displayName,
+      'photoUrl': photoUrl,
       'text': text,
       'replyToId': _replyToId,
       'replyToName': _replyToName,
@@ -1329,7 +1313,6 @@ class _CommentsSectionState extends State<_CommentsSection> {
       ),
       child: Column(
         children: [
-          // Comment list
           StreamBuilder<QuerySnapshot>(
             stream: FirebaseFirestore.instance
                 .collection('posts')
@@ -1371,7 +1354,6 @@ class _CommentsSectionState extends State<_CommentsSection> {
             },
           ),
 
-          // Reply indicator
           if (_replyToName != null)
             Padding(
               padding:
@@ -1392,7 +1374,6 @@ class _CommentsSectionState extends State<_CommentsSection> {
               ),
             ),
 
-          // Input bar
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
             child: Row(
@@ -1450,7 +1431,7 @@ class _CommentsSectionState extends State<_CommentsSection> {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  COMMENT TILE (with reply support)
+//  COMMENT TILE
 // ─────────────────────────────────────────────────────────────
 class _CommentTile extends StatelessWidget {
   final Map<String, dynamic> comment;
@@ -1498,7 +1479,6 @@ class _CommentTile extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Reply tag
                 if (comment['replyToName'] != null)
                   Text('↩ ${comment['replyToName']}',
                       style: const TextStyle(
@@ -1584,7 +1564,7 @@ class _CommentTile extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  POST COMPOSER
+//  POST COMPOSER — reads user from Supabase, uploads image to R2
 // ─────────────────────────────────────────────────────────────
 class _PostComposer extends StatefulWidget {
   const _PostComposer();
@@ -1621,27 +1601,28 @@ class _PostComposerState extends State<_PostComposer> {
     try {
       String? imageUrl;
       if (_image != null) {
-        final ref = FirebaseStorage.instance.ref(
-            'posts/${user!.uid}/${DateTime.now().millisecondsSinceEpoch}.jpg');
-        await ref.putFile(_image!,
-            SettableMetadata(
-                contentType: 'image/jpeg',
-                cacheControl: 'public, max-age=604800'));
-        imageUrl = await ref.getDownloadURL();
+        final ts = DateTime.now().millisecondsSinceEpoch;
+        // ✅ uploads to R2
+        imageUrl = await R2Service.upload(
+          file: _image!,
+          folder: 'posts',
+          fileName: '${user!.uid}_$ts.jpg',
+          contentType: 'image/jpeg',
+        );
+        if (imageUrl == null) throw Exception('Image upload failed');
       }
 
-      final userDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(user!.uid)
-          .get();
-      final userData = userDoc.data() ?? {};
+      // ✅ FIX: read user data from Supabase (snake_case), not Firestore
+      final userData = await UserService.getUser(user!.uid);
+      final displayName = userData?['display_name'] ?? user!.displayName ?? 'User';
+      final photoUrl = userData?['photo_url'] as String?;
 
       await FirebaseFirestore.instance.collection('posts').add({
         'userId': user!.uid,
-        'displayName': userData['displayName'] ?? 'User',
-        'photoUrl': userData['photoUrl'],
+        'displayName': displayName,
+        'photoUrl': photoUrl,   // ✅ now correctly reads from Supabase
         'text': text,
-        'imageUrl': imageUrl,
+        'imageUrl': imageUrl,   // ✅ R2 URL
         'songId': _songId,
         'songTitle': _songTitle,
         'likes': [],
@@ -1662,7 +1643,7 @@ class _PostComposerState extends State<_PostComposer> {
     return Container(
       height: MediaQuery.of(context).size.height * 0.9,
       decoration: BoxDecoration(
-        color: isDark ? Color(0xFF1A0A2E) : Colors.white,
+        color: isDark ? const Color(0xFF1A0A2E) : Colors.white,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
       child: Column(
@@ -1739,7 +1720,6 @@ class _PostComposerState extends State<_PostComposer> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Image picker
                   GestureDetector(
                     onTap: _pickImage,
                     child: Container(
@@ -1929,9 +1909,6 @@ class _EventCard extends StatelessWidget {
                                   WerColors.gold
                                 ])
                               : null,
-                          color: isGoing
-                              ? null
-                              : Colors.transparent,
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
                               color: WerColors.gold.withOpacity(0.5)),

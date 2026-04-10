@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -13,7 +15,10 @@ class WerConfig {
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ4eHpzd3FlcmN0eXNjd3R0aXBnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM4ODUyNzUsImV4cCI6MjA4OTQ2MTI3NX0.p9VX42ARbw7UC6GkBW0clrGA2haEIa_usi7ofjB7wlY';
   static const workerUrl = 'https://wer-upload.jostarsociety.workers.dev';
   static const workerAuthSecret = 'WER@2026#Uganda';
-  static const r2PublicUrl = 'https://pub-9beb8c3514ec384a59593e5db0def18d.r2.dev';
+
+  // ✅ KEEP this as fallback only — primary URL now comes from Worker response
+  static const r2PublicUrl =
+      'https://pub-9beb8c3514ec384a59593e5db0def18d.r2.dev';
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -36,6 +41,17 @@ String? get _uid => fb.FirebaseAuth.instance.currentUser?.uid;
 // R2 UPLOAD
 // ─────────────────────────────────────────────────────────────
 class R2Service {
+  /// Upload a file to R2 via the Cloudflare Worker.
+  ///
+  /// ✅ FIX: We now READ the URL from the Worker's JSON response body
+  /// (`{"url": "https://...", "key": "..."}`) instead of constructing
+  /// our own URL from WerConfig.r2PublicUrl.
+  ///
+  /// Why this matters: the Worker builds the URL as
+  ///   `https://pub-${env.ACCOUNT_ID}.r2.dev/${key}`
+  /// If env.ACCOUNT_ID doesn't exactly match the hardcoded value in Flutter,
+  /// the URL saved to Supabase is wrong and images never load.
+  /// Using the Worker's returned URL eliminates that mismatch completely.
   static Future<String?> upload({
     required File file,
     required String folder,
@@ -44,17 +60,34 @@ class R2Service {
   }) async {
     try {
       final key = '$folder/$fileName';
-      final url = Uri.parse('${WerConfig.workerUrl}/$key');
+      final workerUrl = Uri.parse('${WerConfig.workerUrl}/$key');
       final bytes = await file.readAsBytes();
+
       final response = await http.put(
-        url,
+        workerUrl,
         body: bytes,
         headers: {
           'Content-Type': contentType,
           'X-WER-Auth': WerConfig.workerAuthSecret,
         },
       );
-      if (response.statusCode == 200) return '${WerConfig.r2PublicUrl}/$key';
+
+      if (response.statusCode == 200) {
+        // ✅ Read the URL the Worker actually returns
+        try {
+          final data = jsonDecode(response.body) as Map<String, dynamic>;
+          final returnedUrl = data['url'] as String?;
+          if (returnedUrl != null && returnedUrl.isNotEmpty) {
+            return returnedUrl;
+          }
+        } catch (_) {
+          // Worker response wasn't JSON — fall back to constructing URL
+        }
+        // Fallback: construct URL ourselves (works if ACCOUNT_ID is correct)
+        return '${WerConfig.r2PublicUrl}/$key';
+      }
+
+      print('R2 upload failed: ${response.statusCode} ${response.body}');
       return null;
     } catch (e) {
       print('R2 upload error: $e');
@@ -62,6 +95,8 @@ class R2Service {
     }
   }
 
+  /// Upload raw bytes to R2 via the Cloudflare Worker.
+  /// Same fix — reads URL from Worker response.
   static Future<String?> uploadBytes({
     required Uint8List bytes,
     required String folder,
@@ -70,16 +105,31 @@ class R2Service {
   }) async {
     try {
       final key = '$folder/$fileName';
-      final url = Uri.parse('${WerConfig.workerUrl}/$key');
+      final workerUrl = Uri.parse('${WerConfig.workerUrl}/$key');
+
       final response = await http.put(
-        url,
+        workerUrl,
         body: bytes,
         headers: {
           'Content-Type': contentType,
           'X-WER-Auth': WerConfig.workerAuthSecret,
         },
       );
-      if (response.statusCode == 200) return '${WerConfig.r2PublicUrl}/$key';
+
+      if (response.statusCode == 200) {
+        // ✅ Read the URL the Worker actually returns
+        try {
+          final data = jsonDecode(response.body) as Map<String, dynamic>;
+          final returnedUrl = data['url'] as String?;
+          if (returnedUrl != null && returnedUrl.isNotEmpty) {
+            return returnedUrl;
+          }
+        } catch (_) {
+          // Fall back to constructing URL
+        }
+        return '${WerConfig.r2PublicUrl}/$key';
+      }
+
       return null;
     } catch (e) {
       print('R2 upload bytes error: $e');
@@ -112,53 +162,134 @@ class UserService {
     required String displayName,
     String? photoUrl,
   }) async {
-    await _db.from('users').upsert({
-      'id': uid,
-      'email': email,
-      'display_name': displayName,
-      'photo_url': photoUrl,
-      'online': true,
-      'last_seen': DateTime.now().toIso8601String(),
-    });
+    try {
+      await _db.from('users').upsert({
+        'id': uid,
+        'email': email,
+        'display_name': displayName,
+        'photo_url': photoUrl,
+        'online': true,
+        'last_seen': DateTime.now().toIso8601String(),
+      });
+    } catch (e) {
+      print('upsertUser error: $e');
+    }
   }
 
   static Future<Map<String, dynamic>?> getUser(String uid) async {
-    final res = await _db.from('users').select().eq('id', uid).single();
-    return res;
+    try {
+      final res =
+          await _db.from('users').select().eq('id', uid).maybeSingle();
+      return res;
+    } catch (e) {
+      print('getUser error: $e');
+      return null;
+    }
   }
 
   static Future<void> updateUser(Map<String, dynamic> data) async {
     if (_uid == null) return;
-    await _db.from('users').update(data).eq('id', _uid!);
+    try {
+      await _db.from('users').update(data).eq('id', _uid!);
+    } catch (e) {
+      print('updateUser error: $e');
+    }
+  }
+
+  // ── All profile writes go through the Worker (service role) ──
+
+  static Future<void> _workerUpdateProfile(Map<String, dynamic> fields) async {
+    final response = await http.patch(
+      Uri.parse('${WerConfig.workerUrl}/profile'),
+      headers: {
+        'Content-Type': 'application/json',
+        'X-WER-Auth': WerConfig.workerAuthSecret,
+      },
+      body: jsonEncode(fields),
+    );
+    if (response.statusCode != 200) {
+      throw Exception('Profile update failed: ${response.body}');
+    }
+  }
+
+  static Future<void> updateProfile({
+    required String uid,
+    required String displayName,
+    required String username,
+    required String bio,
+  }) async {
+    await _workerUpdateProfile({
+      'uid': uid,
+      'display_name': displayName,
+      'username': username,
+      'bio': bio,
+    });
+  }
+
+  static Future<void> updatePhotoUrl(String uid, String photoUrl) async {
+    await _workerUpdateProfile({
+      'uid': uid,
+      'photo_url': photoUrl,
+    });
+  }
+
+  static Future<void> updateCoverUrl(String uid, String coverUrl) async {
+    await _workerUpdateProfile({
+      'uid': uid,
+      'cover_url': coverUrl,
+    });
+  }
+
+  static Future<void> updateDisplayName(String uid, String name) async {
+    try {
+      await _db
+          .from('users')
+          .update({'display_name': name}).eq('id', uid);
+    } catch (e) {
+      print('updateDisplayName error: $e');
+    }
   }
 
   static Future<void> setOnline(bool online) async {
     if (_uid == null) return;
-    await _db.from('users').update({
-      'online': online,
-      'last_seen': DateTime.now().toIso8601String(),
-    }).eq('id', _uid!);
+    try {
+      await _db.from('users').update({
+        'online': online,
+        'last_seen': DateTime.now().toIso8601String(),
+      }).eq('id', _uid!);
+    } catch (e) {
+      print('setOnline error: $e');
+    }
   }
 
   static Future<List<Map<String, dynamic>>> searchUsers(String query) async {
-    final res = await _db
-        .from('users')
-        .select()
-        .ilike('display_name', '%$query%')
-        .limit(10);
-    return List<Map<String, dynamic>>.from(res);
+    try {
+      final res = await _db
+          .from('users')
+          .select()
+          .ilike('display_name', '%$query%')
+          .limit(10);
+      return List<Map<String, dynamic>>.from(res);
+    } catch (e) {
+      print('searchUsers error: $e');
+      return [];
+    }
   }
 
   static Future<List<Map<String, dynamic>>> getArtists() async {
-    final res = await _db
-        .from('users')
-        .select()
-        .eq('is_artist', true)
-        .limit(20);
-    return List<Map<String, dynamic>>.from(res);
+    try {
+      final res = await _db
+          .from('users')
+          .select()
+          .eq('is_artist', true)
+          .limit(20);
+      return List<Map<String, dynamic>>.from(res);
+    } catch (e) {
+      print('getArtists error: $e');
+      return [];
+    }
   }
 
-  // Stream artists — used by _ArtistsList in home_screen.dart
   static Stream<List<Map<String, dynamic>>> streamArtists() {
     return _db
         .from('users')
@@ -167,19 +298,14 @@ class UserService {
         .limit(5);
   }
 
-  // Update profile photo URL
-  static Future<void> updatePhotoUrl(String uid, String url) async {
-    await _db.from('users').update({'photo_url': url}).eq('id', uid);
-  }
-
-  // Update display name
-  static Future<void> updateDisplayName(String uid, String name) async {
-    await _db.from('users').update({'display_name': name}).eq('id', uid);
-  }
-
-  // Toggle artist mode
   static Future<void> setArtistMode(String uid, bool isArtist) async {
-    await _db.from('users').update({'is_artist': isArtist}).eq('id', uid);
+    try {
+      await _db
+          .from('users')
+          .update({'is_artist': isArtist}).eq('id', uid);
+    } catch (e) {
+      print('setArtistMode error: $e');
+    }
   }
 }
 
@@ -216,14 +342,11 @@ class FollowService {
   }
 
   static Future<int> getFollowerCount(String artistId) async {
-    final res = await _db
-        .from('follows')
-        .select()
-        .eq('artist_id', artistId);
+    final res =
+        await _db.from('follows').select().eq('artist_id', artistId);
     return (res as List).length;
   }
 
-  // Stream follower count for a specific artist
   static Stream<List<Map<String, dynamic>>> streamFollowers(String artistId) {
     return _db
         .from('follows')
@@ -309,7 +432,6 @@ class SongService {
         .order('created_at', ascending: false);
   }
 
-  // Trending songs — used by _TrendingRow
   static Stream<List<Map<String, dynamic>>> streamTrending({int limit = 10}) {
     return _db
         .from('songs')
@@ -327,7 +449,6 @@ class SongService {
     return List<Map<String, dynamic>>.from(res);
   }
 
-  // Top played song — used by _HeroCard play button
   static Future<Map<String, dynamic>?> getTopSong() async {
     try {
       final res = await _db
@@ -355,11 +476,8 @@ class SongService {
 
   static Future<Map<String, dynamic>?> getSongByUrl(String url) async {
     try {
-      final res = await _db
-          .from('songs')
-          .select()
-          .eq('url', url)
-          .maybeSingle();
+      final res =
+          await _db.from('songs').select().eq('url', url).maybeSingle();
       return res;
     } catch (e) {
       print('getSongByUrl error: $e');
@@ -389,10 +507,12 @@ class SongService {
   static Future<void> deleteSong(
       int songId, String audioUrl, String? coverUrl) async {
     await _db.from('songs').delete().eq('id', songId);
-    final audioKey = audioUrl.replaceFirst('${WerConfig.r2PublicUrl}/', '');
+    final audioKey =
+        audioUrl.replaceFirst('${WerConfig.r2PublicUrl}/', '');
     await R2Service.delete(audioKey);
     if (coverUrl != null) {
-      final coverKey = coverUrl.replaceFirst('${WerConfig.r2PublicUrl}/', '');
+      final coverKey =
+          coverUrl.replaceFirst('${WerConfig.r2PublicUrl}/', '');
       await R2Service.delete(coverKey);
     }
   }
@@ -417,7 +537,9 @@ class SongService {
 class SongLikeService {
   static Future<void> like(int songId) async {
     if (_uid == null) return;
-    await _db.from('song_likes').upsert({'song_id': songId, 'user_id': _uid});
+    await _db
+        .from('song_likes')
+        .upsert({'song_id': songId, 'user_id': _uid});
   }
 
   static Future<void> unlike(int songId) async {
@@ -497,7 +619,9 @@ class PostService {
 class PostLikeService {
   static Future<void> like(int postId) async {
     if (_uid == null) return;
-    await _db.from('post_likes').upsert({'post_id': postId, 'user_id': _uid});
+    await _db
+        .from('post_likes')
+        .upsert({'post_id': postId, 'user_id': _uid});
   }
 
   static Future<void> unlike(int postId) async {
@@ -751,12 +875,6 @@ class NotificationService {
 }
 
 // ─────────────────────────────────────────────────────────────
-// DISCOVER
-// DiscoverSong, MediaItemLike, DiscoverPlaylist, DiscoverService
-// have moved to discover_screen.dart — import from there.
-// ─────────────────────────────────────────────────────────────
-
-// ─────────────────────────────────────────────────────────────
 // PLAY EVENTS
 // ─────────────────────────────────────────────────────────────
 class PlayEventService {
@@ -766,12 +884,16 @@ class PlayEventService {
     String? mood,
   }) async {
     if (_uid == null) return;
-    await _db.from('play_events').insert({
-      'user_id': _uid,
-      'song_id': songId,
-      'genre': genre,
-      'mood': mood,
-    });
+    try {
+      await _db.from('play_events').insert({
+        'user_id': _uid,
+        'song_id': songId,
+        'genre': genre,
+        'mood': mood,
+      });
+    } catch (e) {
+      print('recordPlay error: $e');
+    }
   }
 }
 
@@ -785,7 +907,8 @@ class MessageService {
       final existing = await _db
           .from('conversations')
           .select()
-          .or('and(participant_1.eq.${_uid},participant_2.eq.$otherUserId),and(participant_1.eq.$otherUserId,participant_2.eq.${_uid})')
+          .or(
+              'and(participant_1.eq.${_uid},participant_2.eq.$otherUserId),and(participant_1.eq.$otherUserId,participant_2.eq.${_uid})')
           .maybeSingle();
       if (existing != null) return existing['id'] as int;
       final res = await _db.from('conversations').insert({
@@ -806,7 +929,8 @@ class MessageService {
         .order('last_message_at', ascending: false);
   }
 
-  static Stream<List<Map<String, dynamic>>> streamMessages(int conversationId) {
+  static Stream<List<Map<String, dynamic>>> streamMessages(
+      int conversationId) {
     return _db
         .from('messages')
         .stream(primaryKey: ['id'])

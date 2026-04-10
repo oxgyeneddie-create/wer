@@ -7,7 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:audio_service/audio_service.dart';
 import 'music_player_screen.dart';
 import 'theme.dart';
-import 'main.dart';
+import 'globals.dart';
 import 'supabase_service.dart';
 
 // ─────────────────────────────────────────────────────────────
