@@ -22,7 +22,7 @@ dependencies:
   audio_metadata_reader: ^1.4.2
   firebase_storage: ^13.0.6
   image_cropper: ^8.0.1
-  google_fonts: ^6.2.1          # Syne + DM Sans fonts
+  google_fonts: ^6.2.1          # Picker fonts (Poppins, Montserrat, etc.)
   flutter_animate: ^4.5.0       # Easy animations
   glassmorphism: ^3.0.0         # Glass effect widgets
   cached_network_image: ^3.3.1  # Smooth image loading
@@ -43,6 +43,8 @@ dependencies:
   url_launcher: ^6.2.5
   provider: ^6.1.2
   flutter_local_notifications: ^17.2.2
+  record: ^6.2.0
+  geolocator: ^14.0.2
 
 dev_dependencies:
   flutter_test:
@@ -51,5 +53,5 @@ dev_dependencies:
 flutter:
   uses-material-design: true
 
-  assets:  
+  assets:
     - assets/images/cowrie.png

@@ -455,6 +455,7 @@ class SongService {
     List<String> songWriters = const [],
     String? studioName,
     String? libraryId,
+    String? labelLibraryId,
     int originalSizeKB = 0,
     int compressedSizeKB = 0,
     String? preUploadedAudioUrl,
@@ -503,6 +504,7 @@ class SongService {
       final res = await _db.from('songs').insert({
         'user_id':            _uid,
         'library_id':         libraryId,
+        'label_library_id':   labelLibraryId,
         'title':              title,
         'artist':             artist,
         'url':                audioUrl,
@@ -576,6 +578,23 @@ class SongService {
     }
   }
 
+  /// All songs that belong to one Library (an Artist or a Label).
+  /// This is the main way to show "more from this artist".
+  static Future<List<Map<String, dynamic>>> getSongsByLibrary(
+      String libraryId) async {
+    final res = await _db
+        .from('songs')
+        .select()
+        .eq('library_id', libraryId)
+        .order('plays', ascending: false)
+        .limit(50);
+    return List<Map<String, dynamic>>.from(res)
+        .where((r) =>
+            r['url'] != null && r['url'] != '' && BlockService.allows(r))
+        .toList();
+  }
+
+  /// Old way (by name text). Kept for songs uploaded before libraries existed.
   static Future<List<Map<String, dynamic>>> getSongsByArtist(String artist) async {
     final res = await _db
         .from('songs')

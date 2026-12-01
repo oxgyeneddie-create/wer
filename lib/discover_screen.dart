@@ -390,7 +390,7 @@ class _DiscoverHeader extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('Discover Weekly',
-                            style: GoogleFonts.syne(
+                            style: GoogleFonts.manrope(
                                 fontSize: 24,
                                 fontWeight: FontWeight.w800,
                                 color: WerColors.gold)),
@@ -701,7 +701,7 @@ class _EmptyState extends StatelessWidget {
           const Text('🎵', style: TextStyle(fontSize: 72)),
           const SizedBox(height: 20),
           Text('Your playlist is being prepared',
-              style: GoogleFonts.syne(
+              style: GoogleFonts.manrope(
                   fontSize: 18,
                   fontWeight: FontWeight.w700,
                   color: isDark ? Colors.white : Colors.black87),

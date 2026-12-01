@@ -294,7 +294,7 @@ class _MusicScreenState extends State<MusicScreen>
               _sheetHandle(),
               const SizedBox(height: 16),
               Text('Tip the Artist 🎵',
-                  style: GoogleFonts.syne(fontSize: 16, fontWeight: FontWeight.w700, color: WerColors.gold)),
+                  style: GoogleFonts.manrope(fontSize: 16, fontWeight: FontWeight.w700, color: WerColors.gold)),
               const SizedBox(height: 6),
               Text('80% goes to ${song['artist'] ?? 'the artist'}',
                   style: TextStyle(fontSize: 12, color: isDark ? WerColors.darkTextSub : WerColors.lightTextSub)),
@@ -363,7 +363,7 @@ class _MusicScreenState extends State<MusicScreen>
               ),
               const SizedBox(height: 12),
               Text(song['title'] ?? 'Unknown',
-                  style: GoogleFonts.syne(fontSize: 16, fontWeight: FontWeight.w700,
+                  style: GoogleFonts.manrope(fontSize: 16, fontWeight: FontWeight.w700,
                       color: isDark ? WerColors.darkText : Colors.black87)),
               Text(song['artist'] ?? '',
                   style: TextStyle(fontSize: 13, color: isDark ? WerColors.darkTextSub : Colors.black54)),
@@ -425,7 +425,7 @@ class _MusicScreenState extends State<MusicScreen>
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text('🎵 Music',
-                    style: GoogleFonts.syne(fontSize: 22, fontWeight: FontWeight.w800, color: WerColors.gold)),
+                    style: GoogleFonts.manrope(fontSize: 22, fontWeight: FontWeight.w800, color: WerColors.gold)),
                 StreamBuilder<MediaItem?>(
                   stream: audioHandler.mediaItem,
                   builder: (context, snap) {
@@ -578,7 +578,7 @@ class _MusicScreenState extends State<MusicScreen>
                               const Text('🎵', style: TextStyle(fontSize: 60)),
                               const SizedBox(height: 16),
                               Text('No songs found',
-                                  style: GoogleFonts.syne(fontSize: 18, fontWeight: FontWeight.w700,
+                                  style: GoogleFonts.manrope(fontSize: 18, fontWeight: FontWeight.w700,
                                       color: isDark ? WerColors.darkText : WerColors.lightText)),
                               const SizedBox(height: 8),
                               Text('Upload songs in Studio\nto see them here',
@@ -815,7 +815,7 @@ class _LocalSongsSheetState extends State<_LocalSongsSheet> {
             ),
             const SizedBox(width: 12),
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('My Phone', style: GoogleFonts.syne(fontSize: 18, fontWeight: FontWeight.w800, color: WerColors.gold)),
+              Text('My Phone', style: GoogleFonts.manrope(fontSize: 18, fontWeight: FontWeight.w800, color: WerColors.gold)),
               Text('${widget.songs.length} songs on device',
                   style: TextStyle(fontSize: 11, color: isDark ? WerColors.darkTextSub : WerColors.lightTextSub)),
             ]),
@@ -871,7 +871,7 @@ class _LocalSongsSheetState extends State<_LocalSongsSheet> {
                           const Text('📂', style: TextStyle(fontSize: 56)),
                           const SizedBox(height: 16),
                           Text('No local songs found',
-                              style: GoogleFonts.syne(fontSize: 17, fontWeight: FontWeight.w700,
+                              style: GoogleFonts.manrope(fontSize: 17, fontWeight: FontWeight.w700,
                                   color: isDark ? WerColors.darkText : WerColors.lightText)),
                           const SizedBox(height: 8),
                           Text('Add music to your device\nand pull to refresh',

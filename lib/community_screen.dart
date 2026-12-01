@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'dart:io';
 import 'dart:ui';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
@@ -14,7 +13,47 @@ import 'theme.dart';
 import 'supabase_service.dart';
 
 // ─────────────────────────────────────────────────────────────
-//  COMMUNITY SCREEN — Shell with tabs
+//  ECHO ROOM ROLES
+// ─────────────────────────────────────────────────────────────
+enum EchoRole { owner, moderator, member }
+
+extension EchoRoleExt on EchoRole {
+  String get label {
+    switch (this) {
+      case EchoRole.owner:
+        return '👑 Owner';
+      case EchoRole.moderator:
+        return '🛡️ Mod';
+      case EchoRole.member:
+        return '🎧 Member';
+    }
+  }
+
+  Color get color {
+    switch (this) {
+      case EchoRole.owner:
+        return WerColors.gold;
+      case EchoRole.moderator:
+        return const Color(0xFF7B6FE8);
+      case EchoRole.member:
+        return Colors.white54;
+    }
+  }
+}
+
+EchoRole _parseRole(String? role) {
+  switch (role) {
+    case 'owner':
+      return EchoRole.owner;
+    case 'moderator':
+      return EchoRole.moderator;
+    default:
+      return EchoRole.member;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  BACKSTAGE SCREEN — Shell with Echo + Chat tabs
 // ─────────────────────────────────────────────────────────────
 class CommunityScreen extends StatefulWidget {
   const CommunityScreen({super.key});
@@ -54,37 +93,35 @@ class _CommunityScreenState extends State<CommunityScreen>
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Community',
-                      style: GoogleFonts.syne(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          color: WerColors.gold)),
-                  Row(children: [
-                    GestureDetector(
-                      onTap: () {
-                        HapticFeedback.lightImpact();
-                        setState(() => _showSearch = !_showSearch);
-                      },
-                      child: _GlassIcon(
-                          icon: _showSearch ? Icons.close : Icons.search,
-                          isDark: isDark),
+                  Text(
+                    'Backstage',
+                    style: GoogleFonts.manrope(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      color: WerColors.gold,
+                      letterSpacing: 0.5,
                     ),
-                    const SizedBox(width: 8),
-                    GestureDetector(
-                      onTap: () => _openPostComposer(context),
-                      child: _GlassIcon(icon: Icons.add, isDark: isDark, gold: true),
+                  ),
+                  GestureDetector(
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      setState(() => _showSearch = !_showSearch);
+                    },
+                    child: _GlassIcon(
+                      icon: _showSearch ? Icons.close : Icons.search,
+                      isDark: isDark,
                     ),
-                  ]),
+                  ),
                 ],
               ),
             ),
 
             // ── Search bar ────────────────────────────────────
             if (_showSearch)
-              _SearchBar(isDark: isDark, onClose: () => setState(() => _showSearch = false)),
-
-            // ── Stories row ───────────────────────────────────
-            _StoriesRow(isDark: isDark),
+              _SearchBar(
+                isDark: isDark,
+                onClose: () => setState(() => _showSearch = false),
+              ),
 
             // ── Tab bar ───────────────────────────────────────
             Padding(
@@ -100,16 +137,18 @@ class _CommunityScreenState extends State<CommunityScreen>
                           : Colors.white.withOpacity(0.6),
                       borderRadius: BorderRadius.circular(30),
                       border: Border.all(
-                          color: Colors.white.withOpacity(isDark ? 0.1 : 0.5)),
+                        color: Colors.white.withOpacity(isDark ? 0.1 : 0.5),
+                      ),
                     ),
                     child: TabBar(
                       controller: _tabController,
                       indicator: BoxDecoration(
                         gradient: const LinearGradient(
-                            colors: [WerColors.goldLight, WerColors.gold]),
+                          colors: [WerColors.goldLight, WerColors.gold],
+                        ),
                         borderRadius: BorderRadius.circular(30),
                         boxShadow: [
-                          BoxShadow(color: WerColors.goldGlow, blurRadius: 12)
+                          BoxShadow(color: WerColors.goldGlow, blurRadius: 12),
                         ],
                       ),
                       labelColor: Colors.black,
@@ -117,10 +156,12 @@ class _CommunityScreenState extends State<CommunityScreen>
                           isDark ? WerColors.darkTextSub : Colors.black54,
                       dividerColor: Colors.transparent,
                       labelStyle: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 13),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
                       tabs: const [
-                        Tab(text: '🔥 Feed'),
-                        Tab(text: '🎤 Events'),
+                        Tab(text: '🔊 Echo'),
+                        Tab(text: '💬 Chat'),
                       ],
                     ),
                   ),
@@ -132,23 +173,14 @@ class _CommunityScreenState extends State<CommunityScreen>
               child: TabBarView(
                 controller: _tabController,
                 children: [
-                  _FeedTab(isDark: isDark),
-                  _EventsTab(isDark: isDark),
+                  _EchoTab(isDark: isDark),
+                  _ChatTab(isDark: isDark),
                 ],
               ),
             ),
           ],
         ),
       ),
-    );
-  }
-
-  void _openPostComposer(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => const _PostComposer(),
     );
   }
 }
@@ -160,7 +192,11 @@ class _GlassIcon extends StatelessWidget {
   final IconData icon;
   final bool isDark;
   final bool gold;
-  const _GlassIcon({required this.icon, required this.isDark, this.gold = false});
+  const _GlassIcon({
+    required this.icon,
+    required this.isDark,
+    this.gold = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -179,13 +215,18 @@ class _GlassIcon extends StatelessWidget {
                     : Colors.white.withOpacity(0.6)),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-                color: gold
-                    ? WerColors.gold.withOpacity(0.5)
-                    : Colors.white.withOpacity(0.2)),
+              color: gold
+                  ? WerColors.gold.withOpacity(0.5)
+                  : Colors.white.withOpacity(0.2),
+            ),
           ),
-          child: Icon(icon,
-              color: gold ? WerColors.gold : (isDark ? Colors.white : Colors.black87),
-              size: 20),
+          child: Icon(
+            icon,
+            color: gold
+                ? WerColors.gold
+                : (isDark ? Colors.white : Colors.black87),
+            size: 20,
+          ),
         ),
       ),
     );
@@ -193,7 +234,7 @@ class _GlassIcon extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  SEARCH BAR — now queries Supabase users
+//  SEARCH BAR
 // ─────────────────────────────────────────────────────────────
 class _SearchBar extends StatefulWidget {
   final bool isDark;
@@ -215,7 +256,6 @@ class _SearchBarState extends State<_SearchBar> {
       return;
     }
     setState(() => _loading = true);
-    // ✅ FIX: search Supabase users, not Firestore
     final results = await UserService.searchUsers(query.trim());
     setState(() {
       _results = results;
@@ -241,24 +281,29 @@ class _SearchBarState extends State<_SearchBar> {
                       : Colors.white.withOpacity(0.7),
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(
-                      color: Colors.white.withOpacity(isDark ? 0.12 : 0.5)),
+                    color: Colors.white.withOpacity(isDark ? 0.12 : 0.5),
+                  ),
                 ),
                 child: TextField(
                   controller: _ctrl,
                   autofocus: true,
                   onChanged: _search,
                   style: TextStyle(
-                      color: isDark ? Colors.white : Colors.black87,
-                      fontSize: 15),
+                    color: isDark ? Colors.white : Colors.black87,
+                    fontSize: 15,
+                  ),
                   decoration: InputDecoration(
                     hintText: 'Search users & artists...',
                     hintStyle: TextStyle(
-                        color: isDark ? Colors.white38 : Colors.black38),
-                    prefixIcon: Icon(Icons.search,
-                        color: WerColors.gold, size: 20),
+                      color: isDark ? Colors.white38 : Colors.black38,
+                    ),
+                    prefixIcon:
+                        const Icon(Icons.search, color: WerColors.gold, size: 20),
                     border: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 14),
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
                   ),
                 ),
               ),
@@ -268,8 +313,8 @@ class _SearchBarState extends State<_SearchBar> {
         if (_loading)
           const Padding(
             padding: EdgeInsets.all(8),
-            child: CircularProgressIndicator(
-                strokeWidth: 2, color: WerColors.gold),
+            child:
+                CircularProgressIndicator(strokeWidth: 2, color: WerColors.gold),
           ),
         if (_results.isNotEmpty)
           Container(
@@ -280,11 +325,11 @@ class _SearchBarState extends State<_SearchBar> {
                   : Colors.white.withOpacity(0.95),
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                  color: Colors.white.withOpacity(isDark ? 0.1 : 0.4)),
+                color: Colors.white.withOpacity(isDark ? 0.1 : 0.4),
+              ),
             ),
             child: Column(
               children: _results.map((user) {
-                // ✅ FIX: Supabase uses snake_case fields
                 final photoUrl = user['photo_url'] as String?;
                 final displayName = user['display_name'] ?? 'Unknown';
                 final isArtist = user['is_artist'] == true;
@@ -301,17 +346,20 @@ class _SearchBarState extends State<_SearchBar> {
                           )
                         : null,
                   ),
-                  title: Text(displayName,
-                      style: TextStyle(
-                          color: isDark ? Colors.white : Colors.black87,
-                          fontWeight: FontWeight.w600)),
+                  title: Text(
+                    displayName,
+                    style: TextStyle(
+                      color: isDark ? Colors.white : Colors.black87,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                   subtitle: Text(
-                      isArtist ? '🎵 Artist' : '🎧 Listener',
-                      style: TextStyle(
-                          color: isDark
-                              ? WerColors.darkTextSub
-                              : Colors.black45,
-                          fontSize: 12)),
+                    isArtist ? '🎵 Artist' : '🎧 Listener',
+                    style: TextStyle(
+                      color: isDark ? WerColors.darkTextSub : Colors.black45,
+                      fontSize: 12,
+                    ),
+                  ),
                   onTap: () {
                     _ctrl.clear();
                     setState(() => _results = []);
@@ -327,246 +375,2068 @@ class _SearchBarState extends State<_SearchBar> {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  STORIES ROW — reads from Firestore (metadata only, image from R2)
+//  ECHO TAB
 // ─────────────────────────────────────────────────────────────
-class _StoriesRow extends StatelessWidget {
+class _EchoTab extends StatelessWidget {
   final bool isDark;
-  const _StoriesRow({required this.isDark});
+  const _EchoTab({required this.isDark});
 
   @override
   Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-    final cutoff = Timestamp.fromDate(
-        DateTime.now().subtract(const Duration(hours: 24)));
+    final currentUser = FirebaseAuth.instance.currentUser;
+    return FutureBuilder<Map<String, dynamic>?>(
+      future: currentUser != null
+          ? UserService.getUser(currentUser.uid)
+          : Future.value(null),
+      builder: (context, snap) {
+        final isArtist = snap.data?['is_artist'] == true;
+        return ListView(
+          padding: const EdgeInsets.only(bottom: 160),
+          children: [
+            // ── Artist-only: Start an Echo card ────────────
+            if (isArtist) _StartEchoCard(isDark: isDark),
 
-    return SizedBox(
-      height: 100,
-      child: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('stories')
-            .where('timestamp', isGreaterThan: cutoff)
-            .orderBy('timestamp', descending: true)
-            .snapshots(),
-        builder: (context, snap) {
-          final stories = snap.data?.docs ?? [];
+            _EchoSection(
+              title: 'Your Echos',
+              subtitle: 'Rooms you\'ve joined',
+              isDark: isDark,
+              isFollowing: true,
+            ),
+            _EventsSection(isDark: isDark),
+            _EchoSection(
+              title: 'Suggested for You',
+              subtitle: 'Discover new rooms',
+              isDark: isDark,
+              isFollowing: false,
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
 
-          return ListView.builder(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: stories.length + 1,
-            itemBuilder: (context, i) {
-              if (i == 0) {
-                return GestureDetector(
-                  onTap: () => _openStoryComposer(context),
-                  child: Container(
-                    width: 64,
-                    margin: const EdgeInsets.only(right: 12),
+// ─────────────────────────────────────────────────────────────
+//  START AN ECHO CARD (artist-only, below tab bar)
+// ─────────────────────────────────────────────────────────────
+class _StartEchoCard extends StatelessWidget {
+  final bool isDark;
+  const _StartEchoCard({required this.isDark});
+
+  void _openCreateSheet(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _CreateEchoSheet(isDark: isDark),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.lightImpact();
+        _openCreateSheet(context);
+      },
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0D0118),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.white.withOpacity(0.08)),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+              child: Row(
+                children: [
+                  // Icon
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.05),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: WerColors.gold.withOpacity(0.3)),
+                    ),
+                    child: const Icon(
+                      Icons.graphic_eq,
+                      color: WerColors.gold,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  // Text
+                  Expanded(
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          width: 60,
-                          height: 60,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: const LinearGradient(
-                                colors: [WerColors.goldLight, WerColors.gold]),
-                            boxShadow: [
-                              BoxShadow(
-                                  color: WerColors.goldGlow, blurRadius: 12)
-                            ],
+                        Text(
+                          'Start an Echo Room',
+                          style: GoogleFonts.manrope(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                            letterSpacing: 0.2,
                           ),
-                          child: const Icon(Icons.add,
-                              color: Colors.black, size: 28),
                         ),
-                        const SizedBox(height: 6),
-                        Text('Your Story',
-                            style: TextStyle(
-                                fontSize: 10,
-                                color: isDark
-                                    ? WerColors.darkTextSub
-                                    : Colors.black54),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Build your community around your sound',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.white.withOpacity(0.35),
+                          ),
+                        ),
                       ],
                     ),
                   ),
-                );
-              }
-
-              final story =
-                  stories[i - 1].data() as Map<String, dynamic>;
-              final isOwn = story['userId'] == user?.uid;
-
-              return GestureDetector(
-                onTap: () => _viewStory(context, story),
-                child: Container(
-                  width: 64,
-                  margin: const EdgeInsets.only(right: 12),
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 60,
-                        height: 60,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: isOwn
-                              ? const LinearGradient(colors: [
-                                  Color(0xFF7B2FBE),
-                                  Color(0xFF4B1D8E),
-                                ])
-                              : const LinearGradient(colors: [
-                                  Color(0xFFFF6B6B),
-                                  Color(0xFFFFE66D)
-                                ]),
-                          boxShadow: [
-                            BoxShadow(
-                                color: WerColors.gold.withOpacity(0.3),
-                                blurRadius: 8)
-                          ],
-                        ),
-                        padding: const EdgeInsets.all(2.5),
-                        child: CircleAvatar(
-                          backgroundColor: isDark
-                              ? const Color(0xFF1A0A2E)
-                              : Colors.white,
-                          backgroundImage: story['imageUrl'] != null
-                              ? CachedNetworkImageProvider(story['imageUrl'])
-                              : story['photoUrl'] != null
-                                  ? CachedNetworkImageProvider(story['photoUrl'])
-                                  : null,
-                          child: (story['imageUrl'] == null && story['photoUrl'] == null)
-                              ? Text(
-                                  (story['displayName'] ?? 'U')[0].toUpperCase(),
-                                  style: const TextStyle(color: WerColors.gold),
-                                )
-                              : null,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        story['displayName'] ?? 'User',
-                        style: TextStyle(
-                            fontSize: 10,
-                            color: isDark
-                                ? WerColors.darkTextSub
-                                : Colors.black54),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+                  const SizedBox(width: 8),
+                  // Arrow
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: WerColors.gold.withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                          color: WerColors.gold.withOpacity(0.25)),
+                    ),
+                    child: const Icon(
+                      Icons.add,
+                      color: WerColors.gold,
+                      size: 16,
+                    ),
                   ),
-                ),
-              );
-            },
-          );
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  CREATE ECHO BOTTOM SHEET — dark minimal
+// ─────────────────────────────────────────────────────────────
+class _CreateEchoSheet extends StatefulWidget {
+  final bool isDark;
+  const _CreateEchoSheet({required this.isDark});
+
+  @override
+  State<_CreateEchoSheet> createState() => _CreateEchoSheetState();
+}
+
+class _CreateEchoSheetState extends State<_CreateEchoSheet> {
+  final _nameCtrl = TextEditingController();
+  final _descCtrl = TextEditingController();
+  final _tagCtrl  = TextEditingController();
+
+  File? _coverImage;        // confirmed cover
+  File? _pendingCover;      // picked but not yet confirmed
+  List<String> _tags = [];
+  bool _isPublic = true;
+  bool _loading  = false;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _descCtrl.dispose();
+    _tagCtrl.dispose();
+    super.dispose();
+  }
+
+  // ── Cover pick → preview ─────────────────────────────────
+  Future<void> _pickCover() async {
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 85,
+    );
+    if (picked == null) return;
+    final compressed = await FlutterImageCompress.compressAndGetFile(
+      picked.path,
+      '${(await getTemporaryDirectory()).path}/echo_cover_preview.jpg',
+      quality: 80,
+      minWidth: 800,
+      minHeight: 800,
+    );
+    if (compressed != null && mounted) {
+      setState(() => _pendingCover = File(compressed.path));
+      _showCoverPreview();
+    }
+  }
+
+  void _showCoverPreview() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => _CoverPreviewSheet(
+        image: _pendingCover!,
+        onConfirm: () {
+          setState(() {
+            _coverImage  = _pendingCover;
+            _pendingCover = null;
+          });
+          Navigator.pop(context);
+        },
+        onRetake: () {
+          Navigator.pop(context);
+          _pickCover();
         },
       ),
     );
   }
 
-  void _openStoryComposer(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => const _StoryComposer(),
-    );
+  // ── Tags ─────────────────────────────────────────────────
+  void _addTag(String raw) {
+    final tag = raw.trim().replaceAll('#', '').toLowerCase();
+    if (tag.isEmpty || _tags.contains(tag) || _tags.length >= 6) return;
+    setState(() => _tags.add(tag));
+    _tagCtrl.clear();
   }
 
-  void _viewStory(BuildContext context, Map<String, dynamic> story) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => _StoryViewScreen(story: story)),
-    );
-  }
-}
+  void _removeTag(String tag) => setState(() => _tags.remove(tag));
 
-// ─────────────────────────────────────────────────────────────
-//  STORY COMPOSER — now reads user from Supabase
-// ─────────────────────────────────────────────────────────────
-class _StoryComposer extends StatefulWidget {
-  const _StoryComposer();
-  @override
-  State<_StoryComposer> createState() => _StoryComposerState();
-}
-
-class _StoryComposerState extends State<_StoryComposer> {
-  final _textCtrl = TextEditingController();
-  File? _image;
-  String? _songId;
-  String? _songTitle;
-  bool _uploading = false;
-  final user = FirebaseAuth.instance.currentUser;
-
-  Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: ImageSource.gallery);
-    if (picked == null) return;
-    final compressed = await _compressImage(File(picked.path));
-    setState(() => _image = compressed);
-  }
-
-  Future<File> _compressImage(File file) async {
-    final dir = await getTemporaryDirectory();
-    final outPath =
-        '${dir.path}/story_${DateTime.now().millisecondsSinceEpoch}.jpg';
-    final result = await FlutterImageCompress.compressAndGetFile(
-      file.absolute.path,
-      outPath,
-      quality: 75,
-      minWidth: 1080,
-      minHeight: 1080,
-    );
-    return result != null ? File(result.path) : file;
-  }
-
-  Future<void> _post() async {
-    if (_image == null && _textCtrl.text.trim().isEmpty) return;
-    setState(() => _uploading = true);
-
-    try {
-      String? imageUrl;
-      if (_image != null) {
-        final ts = DateTime.now().millisecondsSinceEpoch;
-        imageUrl = await R2Service.upload(
-          file: _image!,
-          folder: 'stories',
-          fileName: '${user!.uid}_$ts.jpg',
-          contentType: 'image/jpeg',
-        );
-        if (imageUrl == null) throw Exception('Story image upload failed');
-      }
-
-      // ✅ FIX: read user data from Supabase (snake_case fields)
-      final userData = await UserService.getUser(user!.uid);
-      final displayName = userData?['display_name'] ?? user!.displayName ?? 'User';
-      final photoUrl = userData?['photo_url'] as String?;
-
-      await FirebaseFirestore.instance.collection('stories').add({
-        'userId': user!.uid,
-        'displayName': displayName,
-        'photoUrl': photoUrl,
-        'imageUrl': imageUrl,
-        'text': _textCtrl.text.trim(),
-        'songId': _songId,
-        'songTitle': _songTitle,
-        'timestamp': FieldValue.serverTimestamp(),
-      });
-
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      setState(() => _uploading = false);
+  // ── Submit ───────────────────────────────────────────────
+  Future<void> _submit() async {
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e'), backgroundColor: Colors.red));
+        const SnackBar(
+          content: Text('Give your Echo a name'),
+          backgroundColor: Colors.black87,
+        ),
+      );
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      await EchoService.createEcho(
+        name:        name,
+        description: _descCtrl.text.trim().isEmpty ? null : _descCtrl.text.trim(),
+        genre:       _tags.isNotEmpty ? _tags.first : '',
+        isPublic:    _isPublic,
+        coverImage:  _coverImage,
+      );
+      if (mounted) {
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('"$name" is live 🔊'),
+            backgroundColor: const Color(0xFF1A0A2E),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12)),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: Colors.red.shade900,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     return Container(
       height: MediaQuery.of(context).size.height * 0.85,
+      decoration: const BoxDecoration(
+        color: Color(0xFF0A0116),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: Column(
+        children: [
+          // Handle
+          Container(
+            margin: const EdgeInsets.only(top: 10),
+            width: 36,
+            height: 3,
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.15),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+
+          // Header row
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+            child: Row(
+              children: [
+                Text(
+                  'New Echo Room',
+                  style: GoogleFonts.manrope(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 17,
+                    color: Colors.white,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+                const Spacer(),
+                GestureDetector(
+                  onTap: () => Navigator.pop(context),
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.06),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(Icons.close,
+                        color: Colors.white54, size: 16),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 40),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+
+                  // ── Cover art ────────────────────────────
+                  Center(
+                    child: GestureDetector(
+                      onTap: _pickCover,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 250),
+                        width: 110,
+                        height: 110,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(18),
+                          color: Colors.white.withOpacity(0.04),
+                          border: Border.all(
+                            color: _coverImage != null
+                                ? WerColors.gold.withOpacity(0.5)
+                                : Colors.white.withOpacity(0.1),
+                            width: 1,
+                          ),
+                          image: _coverImage != null
+                              ? DecorationImage(
+                                  image: FileImage(_coverImage!),
+                                  fit: BoxFit.cover,
+                                )
+                              : null,
+                        ),
+                        child: _coverImage == null
+                            ? Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                    color: Colors.white.withOpacity(0.3),
+                                    size: 28,
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    'Cover Art',
+                                    style: TextStyle(
+                                      color: Colors.white.withOpacity(0.25),
+                                      fontSize: 11,
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Align(
+                                alignment: Alignment.bottomRight,
+                                child: Container(
+                                  margin: const EdgeInsets.all(6),
+                                  padding: const EdgeInsets.all(5),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withOpacity(0.7),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: const Icon(Icons.edit,
+                                      color: WerColors.gold, size: 12),
+                                ),
+                              ),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 28),
+
+                  // ── Room name ────────────────────────────
+                  _MinimalLabel('Room Name'),
+                  const SizedBox(height: 8),
+                  _MinimalField(
+                    controller: _nameCtrl,
+                    hint: 'e.g. Kampala Sound System',
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // ── Description ──────────────────────────
+                  _MinimalLabel('Description'),
+                  const SizedBox(height: 8),
+                  _MinimalField(
+                    controller: _descCtrl,
+                    hint: 'What\'s this room about?',
+                    maxLines: 3,
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // ── Tags ─────────────────────────────────
+                  _MinimalLabel('Tags  (max 6)'),
+                  const SizedBox(height: 8),
+                  _MinimalField(
+                    controller: _tagCtrl,
+                    hint: '#afrobeats  #kampala  #underground',
+                    onSubmitted: _addTag,
+                    prefixText: '#',
+                  ),
+                  if (_tags.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _tags.map((tag) => GestureDetector(
+                        onTap: () => _removeTag(tag),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.05),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                                color: Colors.white.withOpacity(0.12)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '#$tag',
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(Icons.close,
+                                  size: 12,
+                                  color: Colors.white.withOpacity(0.3)),
+                            ],
+                          ),
+                        ),
+                      )).toList(),
+                    ),
+                  ],
+
+                  const SizedBox(height: 20),
+
+                  // ── Public / Private ─────────────────────
+                  GestureDetector(
+                    onTap: () => setState(() => _isPublic = !_isPublic),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.04),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                            color: Colors.white.withOpacity(0.07)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _isPublic
+                                ? Icons.public
+                                : Icons.lock_outline,
+                            color: Colors.white54,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _isPublic ? 'Public' : 'Private',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                Text(
+                                  _isPublic
+                                      ? 'Anyone can find & join'
+                                      : 'Invite only',
+                                  style: TextStyle(
+                                    color: Colors.white.withOpacity(0.35),
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch(
+                            value: _isPublic,
+                            onChanged: (v) =>
+                                setState(() => _isPublic = v),
+                            activeColor: WerColors.gold,
+                            activeTrackColor:
+                                WerColors.gold.withOpacity(0.25),
+                            inactiveThumbColor: Colors.white24,
+                            inactiveTrackColor:
+                                Colors.white.withOpacity(0.08),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 32),
+
+                  // ── Launch button ────────────────────────
+                  SizedBox(
+                    width: double.infinity,
+                    child: GestureDetector(
+                      onTap: _loading ? null : _submit,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        padding:
+                            const EdgeInsets.symmetric(vertical: 16),
+                        decoration: BoxDecoration(
+                          color: _loading
+                              ? Colors.white.withOpacity(0.05)
+                              : const Color(0xFF1A0A2E),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: _loading
+                                ? Colors.white.withOpacity(0.08)
+                                : WerColors.gold.withOpacity(0.4),
+                          ),
+                        ),
+                        child: Center(
+                          child: _loading
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.5,
+                                    color: WerColors.gold,
+                                  ),
+                                )
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.graphic_eq,
+                                        color: WerColors.gold, size: 18),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      'Launch Room',
+                                      style: GoogleFonts.manrope(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        color: WerColors.gold,
+                                        letterSpacing: 0.5,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  COVER PREVIEW SHEET — confirm or retake
+// ─────────────────────────────────────────────────────────────
+class _CoverPreviewSheet extends StatelessWidget {
+  final File image;
+  final VoidCallback onConfirm;
+  final VoidCallback onRetake;
+
+  const _CoverPreviewSheet({
+    required this.image,
+    required this.onConfirm,
+    required this.onRetake,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.72,
+      decoration: const BoxDecoration(
+        color: Color(0xFF0A0116),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: Column(
+        children: [
+          // Handle
+          Container(
+            margin: const EdgeInsets.only(top: 10),
+            width: 36,
+            height: 3,
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.15),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // Label
+          Text(
+            'Cover Preview',
+            style: GoogleFonts.manrope(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: Colors.white70,
+            ),
+          ),
+
+          const SizedBox(height: 20),
+
+          // Image preview
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 32),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: Image.file(
+                  image,
+                  fit: BoxFit.cover,
+                  width: double.infinity,
+                ),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 24),
+
+          // Action buttons
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 40),
+            child: Row(
+              children: [
+                // Retake
+                Expanded(
+                  child: GestureDetector(
+                    onTap: onRetake,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.04),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                            color: Colors.white.withOpacity(0.1)),
+                      ),
+                      child: const Center(
+                        child: Text(
+                          'Retake',
+                          style: TextStyle(
+                            color: Colors.white54,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                // Confirm
+                Expanded(
+                  flex: 2,
+                  child: GestureDetector(
+                    onTap: onConfirm,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1A0A2E),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                            color: WerColors.gold.withOpacity(0.4)),
+                      ),
+                      child: Center(
+                        child: Text(
+                          'Use this cover',
+                          style: GoogleFonts.manrope(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: WerColors.gold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  MINIMAL FORM HELPERS (dark sheet)
+// ─────────────────────────────────────────────────────────────
+class _MinimalLabel extends StatelessWidget {
+  final String text;
+  const _MinimalLabel(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text.toUpperCase(),
+      style: TextStyle(
+        color: Colors.white.withOpacity(0.3),
+        fontSize: 10,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 1.2,
+      ),
+    );
+  }
+}
+
+class _MinimalField extends StatelessWidget {
+  final TextEditingController controller;
+  final String hint;
+  final int maxLines;
+  final ValueChanged<String>? onSubmitted;
+  final String? prefixText;
+
+  const _MinimalField({
+    required this.controller,
+    required this.hint,
+    this.maxLines = 1,
+    this.onSubmitted,
+    this.prefixText,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: controller,
+      maxLines: maxLines,
+      textInputAction: onSubmitted != null
+          ? TextInputAction.done
+          : TextInputAction.next,
+      onSubmitted: onSubmitted,
+      style: const TextStyle(
+        color: Colors.white,
+        fontSize: 14,
+      ),
+      decoration: InputDecoration(
+        hintText: hint,
+        prefixText: prefixText,
+        prefixStyle: const TextStyle(color: WerColors.gold, fontSize: 14),
+        hintStyle: TextStyle(
+          color: Colors.white.withOpacity(0.2),
+          fontSize: 14,
+        ),
+        filled: true,
+        fillColor: Colors.white.withOpacity(0.04),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: Colors.white.withOpacity(0.07)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: WerColors.gold.withOpacity(0.35)),
+        ),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  ECHO SECTION (Your Echos / Suggested)
+// ─────────────────────────────────────────────────────────────
+class _EchoSection extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final bool isDark;
+  final bool isFollowing;
+
+  const _EchoSection({
+    required this.title,
+    required this.subtitle,
+    required this.isDark,
+    required this.isFollowing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 4),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: GoogleFonts.manrope(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? WerColors.darkTextSub : Colors.black45,
+                    ),
+                  ),
+                ],
+              ),
+              GestureDetector(
+                onTap: () {},
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: WerColors.gold.withOpacity(0.5)),
+                  ),
+                  child: const Text(
+                    'See More',
+                    style: TextStyle(
+                      color: WerColors.gold,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 185,
+          child: StreamBuilder<List<Map<String, dynamic>>>(
+            stream: isFollowing
+                ? EchoService.streamMyEchos()
+                : EchoService.streamSuggestedEchos(),
+            builder: (context, snap) {
+              if (snap.connectionState == ConnectionState.waiting) {
+                return const Center(
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: WerColors.gold),
+                );
+              }
+              final echos = (snap.data ?? []).take(8).toList();
+              if (echos.isEmpty) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Text(
+                      isFollowing
+                          ? 'You haven\'t joined any Echos yet'
+                          : 'No suggestions right now',
+                      style: TextStyle(
+                        color: isDark ? WerColors.darkTextSub : Colors.black45,
+                        fontSize: 13,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                );
+              }
+              return ListView.builder(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                itemCount: echos.length,
+                itemBuilder: (_, i) => _EchoCard(
+                  echo: echos[i],
+                  isDark: isDark,
+                  isFollowing: isFollowing,
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  ECHO CARD — Spotify-style square card
+// ─────────────────────────────────────────────────────────────
+class _EchoCard extends StatefulWidget {
+  final Map<String, dynamic> echo;
+  final bool isDark;
+  final bool isFollowing;
+
+  const _EchoCard({
+    required this.echo,
+    required this.isDark,
+    required this.isFollowing,
+  });
+
+  @override
+  State<_EchoCard> createState() => _EchoCardState();
+}
+
+class _EchoCardState extends State<_EchoCard> {
+  bool _joined = false;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _joined = widget.isFollowing;
+  }
+
+  Future<void> _toggleJoin() async {
+    if (_loading) return;
+    setState(() => _loading = true);
+    final echoId = widget.echo['id'] as int;
+    if (_joined) {
+      await EchoService.leaveEcho(echoId);
+    } else {
+      await EchoService.joinEcho(echoId);
+    }
+    setState(() {
+      _joined = !_joined;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final e = widget.echo;
+    final isDark = widget.isDark;
+    final coverUrl = e['cover_url'] as String?;
+    final name = e['name'] as String? ?? 'Echo';
+    final memberCount = e['member_count'] as int? ?? 0;
+    final genre = e['genre'] as String? ?? '';
+    final isVerified = e['is_verified'] == true;
+
+    return GestureDetector(
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => EchoDetailScreen(echo: e)),
+        );
+      },
+      child: Container(
+        width: 140,
+        margin: const EdgeInsets.only(right: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 140,
+              height: 140,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: _joined
+                    ? Border.all(color: WerColors.gold, width: 2)
+                    : null,
+                color: isDark
+                    ? Colors.white.withOpacity(0.08)
+                    : Colors.black.withOpacity(0.06),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(_joined ? 10 : 12),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    coverUrl != null
+                        ? CachedNetworkImage(
+                            imageUrl: coverUrl,
+                            fit: BoxFit.cover,
+                            placeholder: (_, __) => Container(
+                              color: WerColors.purple.withOpacity(0.3),
+                              child: const Icon(Icons.graphic_eq,
+                                  color: WerColors.gold, size: 36),
+                            ),
+                            errorWidget: (_, __, ___) => Container(
+                              color: WerColors.purple.withOpacity(0.3),
+                              child: const Icon(Icons.graphic_eq,
+                                  color: WerColors.gold, size: 36),
+                            ),
+                          )
+                        : Container(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [
+                                  WerColors.purple.withOpacity(0.6),
+                                  const Color(0xFF0D0118),
+                                ],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
+                            ),
+                            child: const Center(
+                              child: Icon(Icons.graphic_eq,
+                                  color: WerColors.gold, size: 40),
+                            ),
+                          ),
+                    // gradient overlay
+                    Positioned(
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      child: Container(
+                        height: 50,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.bottomCenter,
+                            end: Alignment.topCenter,
+                            colors: [
+                              Colors.black.withOpacity(0.7),
+                              Colors.transparent,
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    // Join button
+                    Positioned(
+                      bottom: 6,
+                      right: 6,
+                      child: GestureDetector(
+                        onTap: _toggleJoin,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: _joined
+                                ? WerColors.gold
+                                : Colors.black.withOpacity(0.6),
+                            borderRadius: BorderRadius.circular(10),
+                            border: _joined
+                                ? null
+                                : Border.all(
+                                    color: WerColors.gold.withOpacity(0.7)),
+                          ),
+                          child: _loading
+                              ? const SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 1.5, color: Colors.black),
+                                )
+                              : Text(
+                                  _joined ? '✓ In' : '+ Join',
+                                  style: TextStyle(
+                                    color: _joined ? Colors.black : WerColors.gold,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
+                    // Verified badge
+                    if (isVerified)
+                      Positioned(
+                        top: 6,
+                        left: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: WerColors.gold,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text(
+                            '✓ Official',
+                            style: TextStyle(
+                              color: Colors.black,
+                              fontSize: 8,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (_joined)
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: const BoxDecoration(
+                            color: WerColors.gold,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              name,
+              style: TextStyle(
+                color: isDark ? Colors.white : Colors.black87,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              '${_formatCount(memberCount)} members${genre.isNotEmpty ? ' · $genre' : ''}',
+              style: TextStyle(
+                color: isDark ? WerColors.darkTextSub : Colors.black45,
+                fontSize: 10,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _formatCount(int count) {
+    if (count >= 1000) return '${(count / 1000).toStringAsFixed(1)}k';
+    return '$count';
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  EVENTS SECTION
+// ─────────────────────────────────────────────────────────────
+class _EventsSection extends StatelessWidget {
+  final bool isDark;
+  const _EventsSection({required this.isDark});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 4),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Events',
+                    style: GoogleFonts.manrope(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
+                  ),
+                  Text(
+                    'Live shows & concerts',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? WerColors.darkTextSub : Colors.black45,
+                    ),
+                  ),
+                ],
+              ),
+              GestureDetector(
+                onTap: () {},
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: WerColors.gold.withOpacity(0.5)),
+                  ),
+                  child: const Text(
+                    'See More',
+                    style: TextStyle(
+                      color: WerColors.gold,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 140,
+          child: StreamBuilder<List<Map<String, dynamic>>>(
+            stream: EventService.streamEvents(),
+            builder: (context, snap) {
+              if (snap.connectionState == ConnectionState.waiting) {
+                return const Center(
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: WerColors.gold),
+                );
+              }
+              final events = (snap.data ?? []).take(4).toList();
+              if (events.isEmpty) {
+                return Center(
+                  child: Text(
+                    'No events right now',
+                    style: TextStyle(
+                      color: isDark ? WerColors.darkTextSub : Colors.black45,
+                      fontSize: 13,
+                    ),
+                  ),
+                );
+              }
+              return ListView.builder(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                itemCount: events.length,
+                itemBuilder: (_, i) => _EventHorizontalCard(
+                  event: events[i],
+                  isDark: isDark,
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  EVENT HORIZONTAL CARD
+// ─────────────────────────────────────────────────────────────
+class _EventHorizontalCard extends StatefulWidget {
+  final Map<String, dynamic> event;
+  final bool isDark;
+  const _EventHorizontalCard({required this.event, required this.isDark});
+
+  @override
+  State<_EventHorizontalCard> createState() => _EventHorizontalCardState();
+}
+
+class _EventHorizontalCardState extends State<_EventHorizontalCard> {
+  bool _isGoing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final attendees = List<String>.from(widget.event['attendees'] ?? []);
+    _isGoing = uid != null && attendees.contains(uid);
+  }
+
+  Future<void> _toggleRsvp() async {
+    final eventId = widget.event['id'] as int;
+    if (_isGoing) {
+      await EventService.cancelRsvp(eventId);
+    } else {
+      await EventService.rsvp(eventId);
+    }
+    setState(() => _isGoing = !_isGoing);
+  }
+
+  String _formatDate(dynamic date) {
+    try {
+      if (date is String) {
+        final d = DateTime.parse(date).toLocal();
+        const months = [
+          'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+          'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+        ];
+        return '${d.day} ${months[d.month - 1]}';
+      }
+      return '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final e = widget.event;
+    final isDark = widget.isDark;
+    final posterUrl = e['poster_url'] as String?;
+
+    return Container(
+      width: 220,
+      margin: const EdgeInsets.only(right: 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        color: isDark
+            ? Colors.white.withOpacity(0.06)
+            : Colors.white.withOpacity(0.8),
+        border:
+            Border.all(color: Colors.white.withOpacity(isDark ? 0.08 : 0.5)),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+          child: Row(
+            children: [
+              Container(
+                width: 80,
+                height: double.infinity,
+                color: WerColors.purple.withOpacity(0.3),
+                child: posterUrl != null
+                    ? CachedNetworkImage(imageUrl: posterUrl, fit: BoxFit.cover)
+                    : const Center(
+                        child: Text('🎤', style: TextStyle(fontSize: 28))),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        e['title'] ?? 'Event',
+                        style: TextStyle(
+                          color: isDark ? Colors.white : Colors.black87,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 4),
+                      if (e['date'] != null)
+                        Text(
+                          _formatDate(e['date']),
+                          style: const TextStyle(
+                            color: WerColors.gold,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      if (e['location'] != null)
+                        Text(
+                          e['location'],
+                          style: TextStyle(
+                            color: isDark
+                                ? WerColors.darkTextSub
+                                : Colors.black45,
+                            fontSize: 10,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      const SizedBox(height: 6),
+                      GestureDetector(
+                        onTap: _toggleRsvp,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            gradient: _isGoing
+                                ? const LinearGradient(colors: [
+                                    WerColors.goldLight,
+                                    WerColors.gold,
+                                  ])
+                                : null,
+                            borderRadius: BorderRadius.circular(10),
+                            border: _isGoing
+                                ? null
+                                : Border.all(
+                                    color: WerColors.gold.withOpacity(0.5)),
+                          ),
+                          child: Text(
+                            _isGoing ? '✓ Going' : 'RSVP',
+                            style: TextStyle(
+                              color: _isGoing ? Colors.black : WerColors.gold,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  AVATAR WITH LAST SEEN STATUS DOT
+// ─────────────────────────────────────────────────────────────
+class _AvatarWithStatus extends StatelessWidget {
+  final String? photoUrl;
+  final String displayName;
+  final String? lastSeen;
+  final bool isOnline;
+  final double radius;
+
+  const _AvatarWithStatus({
+    required this.photoUrl,
+    required this.displayName,
+    required this.lastSeen,
+    required this.isOnline,
+    this.radius = 26,
+  });
+
+  bool get _isRecentlyActive {
+    if (lastSeen == null) return false;
+    try {
+      final last = DateTime.parse(lastSeen!).toLocal();
+      return DateTime.now().difference(last).inMinutes < 5;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final showGreen = isOnline || _isRecentlyActive;
+    return Stack(
+      children: [
+        CircleAvatar(
+          radius: radius,
+          backgroundColor: WerColors.purple.withOpacity(0.3),
+          backgroundImage:
+              photoUrl != null ? CachedNetworkImageProvider(photoUrl!) : null,
+          child: photoUrl == null
+              ? Text(
+                  displayName[0].toUpperCase(),
+                  style: TextStyle(
+                    color: WerColors.gold,
+                    fontWeight: FontWeight.bold,
+                    fontSize: radius * 0.7,
+                  ),
+                )
+              : null,
+        ),
+        Positioned(
+          bottom: 0,
+          right: 0,
+          child: Container(
+            width: radius * 0.55,
+            height: radius * 0.55,
+            decoration: BoxDecoration(
+              color: showGreen
+                  ? const Color(0xFF4CAF50)
+                  : Colors.grey.withOpacity(0.6),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: const Color(0xFF0D0118),
+                width: 1.5,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  CHAT TAB — search, compose button, last_seen status
+// ─────────────────────────────────────────────────────────────
+class _ChatTab extends StatefulWidget {
+  final bool isDark;
+  const _ChatTab({required this.isDark});
+
+  @override
+  State<_ChatTab> createState() => _ChatTabState();
+}
+
+class _ChatTabState extends State<_ChatTab> {
+  final _searchCtrl = TextEditingController();
+  List<Map<String, dynamic>> _searchResults = [];
+  bool _searching = false;
+  bool _searchLoading = false;
+
+  Future<void> _searchUsers(String query) async {
+    if (query.trim().isEmpty) {
+      setState(() {
+        _searchResults = [];
+        _searching = false;
+      });
+      return;
+    }
+    setState(() {
+      _searching = true;
+      _searchLoading = true;
+    });
+    final results = await UserService.searchUsers(query.trim());
+    setState(() {
+      _searchResults = results;
+      _searchLoading = false;
+    });
+  }
+
+  void _startDm(BuildContext context, Map<String, dynamic> user) async {
+    final conversationId =
+        await DmService.getOrCreateConversation(user['id'] as String);
+    if (!context.mounted || conversationId == null) return;
+    _searchCtrl.clear();
+    setState(() {
+      _searchResults = [];
+      _searching = false;
+    });
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DmChatScreen(
+          conversationId: conversationId,
+          otherUser: user,
+        ),
+      ),
+    );
+  }
+
+  void _openCompose(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _NewMessageSheet(
+        isDark: widget.isDark,
+        onUserSelected: (user) => _startDm(context, user),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = widget.isDark;
+
+    return Column(
+      children: [
+        // ── Search bar + Compose button ──────────────────────
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.white.withOpacity(0.08)
+                            : Colors.white.withOpacity(0.7),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color:
+                              Colors.white.withOpacity(isDark ? 0.12 : 0.5),
+                        ),
+                      ),
+                      child: TextField(
+                        controller: _searchCtrl,
+                        onChanged: _searchUsers,
+                        style: TextStyle(
+                          color: isDark ? Colors.white : Colors.black87,
+                          fontSize: 14,
+                        ),
+                        decoration: InputDecoration(
+                          hintText: 'Search people...',
+                          hintStyle: TextStyle(
+                            color: isDark ? Colors.white38 : Colors.black38,
+                            fontSize: 14,
+                          ),
+                          prefixIcon: const Icon(Icons.search,
+                              color: WerColors.gold, size: 20),
+                          suffixIcon: _searching
+                              ? GestureDetector(
+                                  onTap: () {
+                                    _searchCtrl.clear();
+                                    setState(() {
+                                      _searchResults = [];
+                                      _searching = false;
+                                    });
+                                  },
+                                  child: const Icon(Icons.close,
+                                      color: WerColors.gold, size: 18),
+                                )
+                              : null,
+                          border: InputBorder.none,
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              GestureDetector(
+                onTap: () => _openCompose(context),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [WerColors.goldLight, WerColors.gold],
+                        ),
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: [
+                          BoxShadow(color: WerColors.goldGlow, blurRadius: 8),
+                        ],
+                      ),
+                      child: const Icon(Icons.edit_outlined,
+                          color: Colors.black, size: 20),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        // ── Search results ───────────────────────────────────
+        if (_searching) ...[
+          if (_searchLoading)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: WerColors.gold),
+            )
+          else if (_searchResults.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'No users found',
+                style: TextStyle(
+                  color: isDark ? WerColors.darkTextSub : Colors.black45,
+                  fontSize: 13,
+                ),
+              ),
+            )
+          else
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                itemCount: _searchResults.length,
+                itemBuilder: (_, i) {
+                  final user = _searchResults[i];
+                  final photoUrl = user['photo_url'] as String?;
+                  final displayName =
+                      user['display_name'] as String? ?? 'User';
+                  final isArtist = user['is_artist'] == true;
+                  final lastSeen = user['last_seen'] as String?;
+                  return GestureDetector(
+                    onTap: () => _startDm(context, user),
+                    child: Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.white.withOpacity(0.05)
+                            : Colors.white.withOpacity(0.85),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color:
+                              Colors.white.withOpacity(isDark ? 0.08 : 0.4),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          _AvatarWithStatus(
+                            photoUrl: photoUrl,
+                            displayName: displayName,
+                            lastSeen: lastSeen,
+                            isOnline: user['online'] == true,
+                            radius: 22,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  displayName,
+                                  style: TextStyle(
+                                    color: isDark
+                                        ? Colors.white
+                                        : Colors.black87,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                Text(
+                                  isArtist ? '🎵 Artist' : '🎧 Listener',
+                                  style: TextStyle(
+                                    color: isDark
+                                        ? WerColors.darkTextSub
+                                        : Colors.black45,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                  color: WerColors.gold.withOpacity(0.5)),
+                            ),
+                            child: const Text(
+                              'Message',
+                              style: TextStyle(
+                                color: WerColors.gold,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+        ] else ...[
+          Expanded(
+            child: StreamBuilder<List<Map<String, dynamic>>>(
+              stream: DmService.streamConversations(),
+              builder: (context, snap) {
+                if (snap.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(color: WerColors.gold),
+                  );
+                }
+                final conversations = snap.data ?? [];
+                if (conversations.isEmpty) {
+                  return Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Text('💬', style: TextStyle(fontSize: 56)),
+                        const SizedBox(height: 12),
+                        Text(
+                          'No conversations yet',
+                          style: TextStyle(
+                            color: isDark ? Colors.white70 : Colors.black54,
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          'Search above to start chatting',
+                          style: TextStyle(
+                            color: isDark
+                                ? WerColors.darkTextSub
+                                : Colors.black38,
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        GestureDetector(
+                          onTap: () => _openCompose(context),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 24, vertical: 12),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [WerColors.goldLight, WerColors.gold],
+                              ),
+                              borderRadius: BorderRadius.circular(20),
+                              boxShadow: [
+                                BoxShadow(
+                                    color: WerColors.goldGlow, blurRadius: 12),
+                              ],
+                            ),
+                            child: const Text(
+                              '✏️  New Message',
+                              style: TextStyle(
+                                color: Colors.black,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                return ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 160),
+                  itemCount: conversations.length,
+                  itemBuilder: (_, i) => _ConversationTile(
+                    conversation: conversations[i],
+                    isDark: isDark,
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  CONVERSATION TILE
+// ─────────────────────────────────────────────────────────────
+class _ConversationTile extends StatelessWidget {
+  final Map<String, dynamic> conversation;
+  final bool isDark;
+  const _ConversationTile({
+    required this.conversation,
+    required this.isDark,
+  });
+
+  String _lastSeenLabel(String? lastSeen) {
+    if (lastSeen == null) return '';
+    try {
+      final last = DateTime.parse(lastSeen).toLocal();
+      final diff = DateTime.now().difference(last);
+      if (diff.inMinutes < 1) return 'Just now';
+      if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+      if (diff.inHours < 24) return '${diff.inHours}h ago';
+      return '${diff.inDays}d ago';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = conversation;
+    final otherUser = c['other_user'] as Map<String, dynamic>? ?? {};
+    final displayName = otherUser['display_name'] as String? ?? 'User';
+    final photoUrl = otherUser['photo_url'] as String?;
+    final lastSeen = otherUser['last_seen'] as String?;
+    final isOnline = otherUser['online'] == true;
+    final lastMessage = c['last_message'] as String? ?? '';
+    final lastMessageType = c['last_message_type'] as String? ?? 'text';
+    final updatedAt = c['updated_at'] as String?;
+    final unreadCount = c['unread_count'] as int? ?? 0;
+    final isVoiceNote = lastMessageType == 'voice';
+
+    return GestureDetector(
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => DmChatScreen(
+              conversationId: c['id'] as String,
+              otherUser: otherUser,
+            ),
+          ),
+        );
+      },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isDark
+              ? Colors.white.withOpacity(0.05)
+              : Colors.white.withOpacity(0.85),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: Colors.white.withOpacity(isDark ? 0.08 : 0.4),
+          ),
+        ),
+        child: Row(
+          children: [
+            _AvatarWithStatus(
+              photoUrl: photoUrl,
+              displayName: displayName,
+              lastSeen: lastSeen,
+              isOnline: isOnline,
+              radius: 26,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          displayName,
+                          style: TextStyle(
+                            color: isDark ? Colors.white : Colors.black87,
+                            fontWeight: unreadCount > 0
+                                ? FontWeight.bold
+                                : FontWeight.w600,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                      if (updatedAt != null)
+                        Text(
+                          timeago.format(
+                            DateTime.parse(updatedAt).toLocal(),
+                            allowFromNow: true,
+                          ),
+                          style: TextStyle(
+                            color: isDark
+                                ? WerColors.darkTextSub
+                                : Colors.black38,
+                            fontSize: 10,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      if (isVoiceNote)
+                        const Icon(Icons.mic, color: WerColors.gold, size: 13),
+                      if (isVoiceNote) const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          isVoiceNote
+                              ? 'Voice note · ${c['voice_duration'] ?? '0:00'}'
+                              : lastMessage.isEmpty
+                                  ? 'Say hello 👋'
+                                  : lastMessage,
+                          style: TextStyle(
+                            color: isDark
+                                ? WerColors.darkTextSub
+                                : Colors.black45,
+                            fontSize: 12,
+                            fontWeight: unreadCount > 0
+                                ? FontWeight.w500
+                                : FontWeight.normal,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (lastSeen != null && _lastSeenLabel(lastSeen).isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        'Active ${_lastSeenLabel(lastSeen)}',
+                        style: TextStyle(
+                          color: isDark ? Colors.white24 : Colors.black26,
+                          fontSize: 10,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (unreadCount > 0)
+              Container(
+                margin: const EdgeInsets.only(left: 8),
+                width: 20,
+                height: 20,
+                decoration: const BoxDecoration(
+                  color: WerColors.gold,
+                  shape: BoxShape.circle,
+                ),
+                child: Center(
+                  child: Text(
+                    unreadCount > 9 ? '9+' : '$unreadCount',
+                    style: const TextStyle(
+                      color: Colors.black,
+                      fontSize: 9,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  NEW MESSAGE SHEET
+// ─────────────────────────────────────────────────────────────
+class _NewMessageSheet extends StatefulWidget {
+  final bool isDark;
+  final Function(Map<String, dynamic> user) onUserSelected;
+  const _NewMessageSheet({
+    required this.isDark,
+    required this.onUserSelected,
+  });
+
+  @override
+  State<_NewMessageSheet> createState() => _NewMessageSheetState();
+}
+
+class _NewMessageSheetState extends State<_NewMessageSheet> {
+  final _ctrl = TextEditingController();
+  List<Map<String, dynamic>> _results = [];
+  bool _loading = false;
+  bool _searched = false;
+
+  Future<void> _search(String query) async {
+    if (query.trim().isEmpty) {
+      setState(() {
+        _results = [];
+        _searched = false;
+      });
+      return;
+    }
+    setState(() => _loading = true);
+    final res = await UserService.searchUsers(query.trim());
+    setState(() {
+      _results = res;
+      _loading = false;
+      _searched = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = widget.isDark;
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.75,
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF1A0A2E) : Colors.white,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
@@ -583,110 +2453,1436 @@ class _StoryComposerState extends State<_StoryComposer> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Add Story',
-                    style: GoogleFonts.syne(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 18,
-                        color: WerColors.gold)),
-                if (_uploading)
-                  const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: WerColors.gold))
-                else
-                  GestureDetector(
-                    onTap: _post,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 20, vertical: 8),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                            colors: [WerColors.goldLight, WerColors.gold]),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: const Text('Post',
+                Text(
+                  'New Message',
+                  style: GoogleFonts.manrope(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 18,
+                    color: WerColors.gold,
+                  ),
+                ),
+                const Spacer(),
+                GestureDetector(
+                  onTap: () => Navigator.pop(context),
+                  child: const Icon(Icons.close, color: Colors.grey),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: TextField(
+              controller: _ctrl,
+              autofocus: true,
+              onChanged: _search,
+              style:
+                  TextStyle(color: isDark ? Colors.white : Colors.black87),
+              decoration: InputDecoration(
+                hintText: 'Search by name...',
+                hintStyle: TextStyle(
+                    color: isDark ? Colors.white38 : Colors.black38),
+                prefixIcon:
+                    const Icon(Icons.search, color: WerColors.gold, size: 20),
+                filled: true,
+                fillColor: isDark
+                    ? Colors.white.withOpacity(0.06)
+                    : Colors.black.withOpacity(0.04),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: BorderSide.none,
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16, vertical: 12),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: _loading
+                ? const Center(
+                    child:
+                        CircularProgressIndicator(color: WerColors.gold))
+                : _results.isEmpty && _searched
+                    ? Center(
+                        child: Text(
+                          'No users found',
                           style: TextStyle(
-                              color: Colors.black,
-                              fontWeight: FontWeight.bold)),
+                            color: isDark
+                                ? WerColors.darkTextSub
+                                : Colors.black45,
+                          ),
+                        ),
+                      )
+                    : _results.isEmpty
+                        ? Center(
+                            child: Text(
+                              'Type a name to search',
+                              style: TextStyle(
+                                color: isDark
+                                    ? WerColors.darkTextSub
+                                    : Colors.black45,
+                              ),
+                            ),
+                          )
+                        : ListView.builder(
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 16),
+                            itemCount: _results.length,
+                            itemBuilder: (_, i) {
+                              final user = _results[i];
+                              final photoUrl = user['photo_url'] as String?;
+                              final displayName =
+                                  user['display_name'] as String? ?? 'User';
+                              final lastSeen = user['last_seen'] as String?;
+                              final isArtist = user['is_artist'] == true;
+                              return GestureDetector(
+                                onTap: () {
+                                  Navigator.pop(context);
+                                  widget.onUserSelected(user);
+                                },
+                                child: Container(
+                                  margin: const EdgeInsets.only(bottom: 8),
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: isDark
+                                        ? Colors.white.withOpacity(0.05)
+                                        : Colors.black.withOpacity(0.03),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      _AvatarWithStatus(
+                                        photoUrl: photoUrl,
+                                        displayName: displayName,
+                                        lastSeen: lastSeen,
+                                        isOnline: user['online'] == true,
+                                        radius: 22,
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              displayName,
+                                              style: TextStyle(
+                                                color: isDark
+                                                    ? Colors.white
+                                                    : Colors.black87,
+                                                fontWeight: FontWeight.w600,
+                                                fontSize: 14,
+                                              ),
+                                            ),
+                                            Text(
+                                              isArtist
+                                                  ? '🎵 Artist'
+                                                  : '🎧 Listener',
+                                              style: TextStyle(
+                                                color: isDark
+                                                    ? WerColors.darkTextSub
+                                                    : Colors.black45,
+                                                fontSize: 11,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const Icon(Icons.arrow_forward_ios,
+                                          color: WerColors.gold, size: 14),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  ECHO DETAIL SCREEN — with admin controls
+// ─────────────────────────────────────────────────────────────
+class EchoDetailScreen extends StatefulWidget {
+  final Map<String, dynamic> echo;
+  const EchoDetailScreen({super.key, required this.echo});
+
+  @override
+  State<EchoDetailScreen> createState() => _EchoDetailScreenState();
+}
+
+class _EchoDetailScreenState extends State<EchoDetailScreen>
+    with SingleTickerProviderStateMixin {
+  bool _isMember = false;
+  EchoRole _myRole = EchoRole.member;
+  late TabController _tabCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabCtrl = TabController(length: 2, vsync: this);
+    _loadMyRole();
+  }
+
+  @override
+  void dispose() {
+    _tabCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadMyRole() async {
+    final echoId = widget.echo['id'] as int;
+    final isMember = await EchoService.isMember(echoId);
+    final role = await EchoService.getMyRole(echoId);
+    if (mounted) {
+      setState(() {
+        _isMember = isMember;
+        _myRole = _parseRole(role);
+      });
+    }
+  }
+
+  Future<void> _toggleMembership() async {
+    final echoId = widget.echo['id'] as int;
+    if (_isMember) {
+      await EchoService.leaveEcho(echoId);
+    } else {
+      await EchoService.joinEcho(echoId);
+    }
+    setState(() => _isMember = !_isMember);
+  }
+
+  bool get _isAdmin =>
+      _myRole == EchoRole.owner || _myRole == EchoRole.moderator;
+  bool get _isOwner => _myRole == EchoRole.owner;
+
+  void _showAdminMenu(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _EchoAdminSheet(
+        echo: widget.echo,
+        isDark: isDark,
+        isOwner: _isOwner,
+        onDeleted: () => Navigator.pop(context),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final e = widget.echo;
+    final coverUrl = e['cover_url'] as String?;
+    final name = e['name'] as String? ?? 'Echo';
+    final memberCount = e['member_count'] as int? ?? 0;
+    final echoId = e['id'] as int;
+    final isVerified = e['is_verified'] == true;
+
+    return Scaffold(
+      backgroundColor:
+          isDark ? const Color(0xFF0D0118) : const Color(0xFFF5F0FF),
+      body: CustomScrollView(
+        slivers: [
+          // ── App Bar ───────────────────────────────────────
+          SliverAppBar(
+            expandedHeight: 240,
+            pinned: true,
+            backgroundColor:
+                isDark ? const Color(0xFF0D0118) : const Color(0xFFF5F0FF),
+            leading: GestureDetector(
+              onTap: () => Navigator.pop(context),
+              child: Container(
+                margin: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.4),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.arrow_back, color: Colors.white),
+              ),
+            ),
+            actions: [
+              if (_isAdmin)
+                GestureDetector(
+                  onTap: () => _showAdminMenu(context),
+                  child: Container(
+                    margin: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: WerColors.gold.withOpacity(0.2),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: WerColors.gold.withOpacity(0.5)),
+                    ),
+                    padding: const EdgeInsets.all(8),
+                    child:
+                        const Icon(Icons.admin_panel_settings, color: WerColors.gold, size: 20),
+                  ),
+                ),
+            ],
+            flexibleSpace: FlexibleSpaceBar(
+              background: Stack(
+                fit: StackFit.expand,
+                children: [
+                  coverUrl != null
+                      ? CachedNetworkImage(imageUrl: coverUrl, fit: BoxFit.cover)
+                      : Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [WerColors.purple, const Color(0xFF0D0118)],
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                            ),
+                          ),
+                          child: const Center(
+                            child: Icon(Icons.graphic_eq,
+                                color: WerColors.gold, size: 64),
+                          ),
+                        ),
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.transparent,
+                          Colors.black.withOpacity(0.85),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: 16,
+                    left: 20,
+                    right: 20,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Role badge
+                        if (_isMember)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 6),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: _myRole.color.withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                  color: _myRole.color.withOpacity(0.5)),
+                            ),
+                            child: Text(
+                              _myRole.label,
+                              style: TextStyle(
+                                color: _myRole.color,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Text(
+                                        name,
+                                        style: GoogleFonts.manrope(
+                                          fontSize: 22,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      if (isVerified) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: WerColors.gold,
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: const Text(
+                                            '✓',
+                                            style: TextStyle(
+                                              color: Colors.black,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  Text(
+                                    '${_formatCount(memberCount)} members',
+                                    style: const TextStyle(
+                                        color: Colors.white70, fontSize: 13),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: _toggleMembership,
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 20, vertical: 10),
+                                decoration: BoxDecoration(
+                                  gradient: _isMember
+                                      ? null
+                                      : const LinearGradient(colors: [
+                                          WerColors.goldLight,
+                                          WerColors.gold,
+                                        ]),
+                                  color: _isMember
+                                      ? Colors.white.withOpacity(0.15)
+                                      : null,
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: _isMember
+                                      ? Border.all(
+                                          color: Colors.white.withOpacity(0.4))
+                                      : null,
+                                ),
+                                child: Text(
+                                  _isMember ? '✓ Joined' : 'Join Echo',
+                                  style: TextStyle(
+                                    color: _isMember
+                                        ? Colors.white
+                                        : Colors.black,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // ── Tabs (Posts / Members) ────────────────────────
+          SliverPersistentHeader(
+            pinned: true,
+            delegate: _StickyTabBarDelegate(
+              TabBar(
+                controller: _tabCtrl,
+                tabs: const [
+                  Tab(text: '📢 Posts'),
+                  Tab(text: '👥 Members'),
+                ],
+                labelColor: WerColors.gold,
+                unselectedLabelColor: Colors.white38,
+                indicatorColor: WerColors.gold,
+                indicatorSize: TabBarIndicatorSize.label,
+                dividerColor: Colors.transparent,
+              ),
+              isDark: isDark,
+            ),
+          ),
+
+          SliverFillRemaining(
+            child: TabBarView(
+              controller: _tabCtrl,
+              children: [
+                // Posts tab
+                _EchoPostsTab(
+                  echoId: echoId,
+                  isDark: isDark,
+                  isAdmin: _isAdmin,
+                ),
+                // Members tab
+                _EchoMembersTab(
+                  echoId: echoId,
+                  isDark: isDark,
+                  isAdmin: _isAdmin,
+                  isOwner: _isOwner,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatCount(int count) {
+    if (count >= 1000) return '${(count / 1000).toStringAsFixed(1)}k';
+    return '$count';
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  STICKY TAB BAR DELEGATE
+// ─────────────────────────────────────────────────────────────
+class _StickyTabBarDelegate extends SliverPersistentHeaderDelegate {
+  final TabBar tabBar;
+  final bool isDark;
+  const _StickyTabBarDelegate(this.tabBar, {required this.isDark});
+
+  @override
+  double get minExtent => tabBar.preferredSize.height + 1;
+  @override
+  double get maxExtent => tabBar.preferredSize.height + 1;
+
+  @override
+  Widget build(
+      BuildContext context, double shrinkOffset, bool overlapsContent) {
+    return Container(
+      color: isDark ? const Color(0xFF0D0118) : const Color(0xFFF5F0FF),
+      child: tabBar,
+    );
+  }
+
+  @override
+  bool shouldRebuild(_StickyTabBarDelegate oldDelegate) => false;
+}
+
+// ─────────────────────────────────────────────────────────────
+//  ECHO POSTS TAB
+// ─────────────────────────────────────────────────────────────
+class _EchoPostsTab extends StatelessWidget {
+  final int echoId;
+  final bool isDark;
+  final bool isAdmin;
+  const _EchoPostsTab({
+    required this.echoId,
+    required this.isDark,
+    required this.isAdmin,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: EchoService.streamEchoPosts(echoId),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(
+            child: CircularProgressIndicator(color: WerColors.gold),
+          );
+        }
+        final posts = snap.data ?? [];
+        if (posts.isEmpty) {
+          return Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text('🎵', style: TextStyle(fontSize: 48)),
+                const SizedBox(height: 12),
+                Text(
+                  'No posts yet',
+                  style: TextStyle(
+                    color: isDark ? Colors.white70 : Colors.black54,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  'Artist updates will appear here',
+                  style: TextStyle(
+                    color: isDark ? WerColors.darkTextSub : Colors.black38,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        // Pinned posts first
+        final pinned = posts.where((p) => p['is_pinned'] == true).toList();
+        final rest = posts.where((p) => p['is_pinned'] != true).toList();
+        final sorted = [...pinned, ...rest];
+
+        return ListView.builder(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 160),
+          itemCount: sorted.length,
+          itemBuilder: (_, i) => _EchoPostCard(
+            post: sorted[i],
+            isDark: isDark,
+            isAdmin: isAdmin,
+            echoId: echoId,
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  ECHO MEMBERS TAB
+// ─────────────────────────────────────────────────────────────
+class _EchoMembersTab extends StatelessWidget {
+  final int echoId;
+  final bool isDark;
+  final bool isAdmin;
+  final bool isOwner;
+  const _EchoMembersTab({
+    required this.echoId,
+    required this.isDark,
+    required this.isAdmin,
+    required this.isOwner,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: EchoService.streamEchoMembers(echoId),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(
+            child: CircularProgressIndicator(color: WerColors.gold),
+          );
+        }
+        final members = snap.data ?? [];
+        if (members.isEmpty) {
+          return Center(
+            child: Text(
+              'No members yet',
+              style: TextStyle(
+                color: isDark ? WerColors.darkTextSub : Colors.black45,
+              ),
+            ),
+          );
+        }
+        return ListView.builder(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 160),
+          itemCount: members.length,
+          itemBuilder: (_, i) => _EchoMemberTile(
+            member: members[i],
+            isDark: isDark,
+            isAdmin: isAdmin,
+            isOwner: isOwner,
+            echoId: echoId,
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  ECHO MEMBER TILE — with admin actions
+// ─────────────────────────────────────────────────────────────
+class _EchoMemberTile extends StatelessWidget {
+  final Map<String, dynamic> member;
+  final bool isDark;
+  final bool isAdmin;
+  final bool isOwner;
+  final int echoId;
+
+  const _EchoMemberTile({
+    required this.member,
+    required this.isDark,
+    required this.isAdmin,
+    required this.isOwner,
+    required this.echoId,
+  });
+
+  void _showMemberActions(BuildContext context) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final memberId = member['user_id'] as String?;
+    final memberRole = _parseRole(member['role'] as String?);
+    // Don't show actions on yourself or on owners (if you're only a mod)
+    if (memberId == uid) return;
+    if (memberRole == EchoRole.owner && !isOwner) return;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _MemberActionsSheet(
+        member: member,
+        isDark: isDark,
+        isOwner: isOwner,
+        echoId: echoId,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = member['users'] as Map<String, dynamic>? ?? {};
+    final displayName = user['display_name'] as String? ?? 'User';
+    final photoUrl = user['photo_url'] as String?;
+    final role = _parseRole(member['role'] as String?);
+    final isMuted = member['is_muted'] == true;
+    final joinedAt = member['joined_at'] as String?;
+
+    return GestureDetector(
+      onLongPress: isAdmin ? () => _showMemberActions(context) : null,
+      onTap: isAdmin ? () => _showMemberActions(context) : null,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isDark
+              ? Colors.white.withOpacity(0.05)
+              : Colors.white.withOpacity(0.85),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: role == EchoRole.owner
+                ? WerColors.gold.withOpacity(0.3)
+                : Colors.white.withOpacity(isDark ? 0.08 : 0.4),
+          ),
+        ),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 22,
+              backgroundColor: WerColors.purple.withOpacity(0.3),
+              backgroundImage: photoUrl != null
+                  ? CachedNetworkImageProvider(photoUrl)
+                  : null,
+              child: photoUrl == null
+                  ? Text(
+                      displayName[0].toUpperCase(),
+                      style: const TextStyle(color: WerColors.gold),
+                    )
+                  : null,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    displayName,
+                    style: TextStyle(
+                      color: isDark ? Colors.white : Colors.black87,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                    ),
+                  ),
+                  if (joinedAt != null)
+                    Text(
+                      'Joined ${timeago.format(DateTime.parse(joinedAt).toLocal())}',
+                      style: TextStyle(
+                        color: isDark ? WerColors.darkTextSub : Colors.black45,
+                        fontSize: 10,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: role.color.withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: role.color.withOpacity(0.3)),
+                  ),
+                  child: Text(
+                    role.label,
+                    style: TextStyle(
+                      color: role.color,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                if (isMuted)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '🔇 Muted',
+                      style: TextStyle(
+                        color: isDark ? Colors.white38 : Colors.black38,
+                        fontSize: 10,
+                      ),
                     ),
                   ),
               ],
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  MEMBER ACTIONS SHEET
+// ─────────────────────────────────────────────────────────────
+class _MemberActionsSheet extends StatelessWidget {
+  final Map<String, dynamic> member;
+  final bool isDark;
+  final bool isOwner;
+  final int echoId;
+
+  const _MemberActionsSheet({
+    required this.member,
+    required this.isDark,
+    required this.isOwner,
+    required this.echoId,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final user = member['users'] as Map<String, dynamic>? ?? {};
+    final displayName = user['display_name'] as String? ?? 'User';
+    final memberId = member['user_id'] as String? ?? '';
+    final isMuted = member['is_muted'] == true;
+    final role = _parseRole(member['role'] as String?);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1A0A2E) : Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            displayName,
+            style: GoogleFonts.manrope(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: WerColors.gold,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            role.label,
+            style: TextStyle(
+              color: isDark ? WerColors.darkTextSub : Colors.black45,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // Mute / Unmute
+          _AdminActionTile(
+            icon: isMuted ? Icons.volume_up : Icons.volume_off,
+            label: isMuted ? 'Unmute Member' : 'Mute Member',
+            color: const Color(0xFF7B6FE8),
+            isDark: isDark,
+            onTap: () async {
+              Navigator.pop(context);
+              await EchoService.setMuteMember(echoId, memberId, !isMuted);
+            },
           ),
 
+          // Promote to Moderator (owner only, if current member)
+          if (isOwner && role == EchoRole.member)
+            _AdminActionTile(
+              icon: Icons.shield_outlined,
+              label: 'Make Moderator',
+              color: const Color(0xFF7B6FE8),
+              isDark: isDark,
+              onTap: () async {
+                Navigator.pop(context);
+                await EchoService.setMemberRole(echoId, memberId, 'moderator');
+              },
+            ),
+
+          // Demote moderator (owner only)
+          if (isOwner && role == EchoRole.moderator)
+            _AdminActionTile(
+              icon: Icons.shield,
+              label: 'Remove Moderator',
+              color: Colors.orange,
+              isDark: isDark,
+              onTap: () async {
+                Navigator.pop(context);
+                await EchoService.setMemberRole(echoId, memberId, 'member');
+              },
+            ),
+
+          // Transfer ownership (owner only)
+          if (isOwner)
+            _AdminActionTile(
+              icon: Icons.swap_horiz,
+              label: 'Transfer Ownership',
+              color: WerColors.gold,
+              isDark: isDark,
+              onTap: () async {
+                Navigator.pop(context);
+                final confirm = await showDialog<bool>(
+                  context: context,
+                  builder: (_) => _ConfirmDialog(
+                    title: 'Transfer Ownership',
+                    message:
+                        'Make $displayName the new owner? You\'ll become a moderator.',
+                    confirmLabel: 'Transfer',
+                    isDark: isDark,
+                  ),
+                );
+                if (confirm == true) {
+                  await EchoService.transferOwnership(echoId, memberId);
+                }
+              },
+            ),
+
+          // Remove from room
+          _AdminActionTile(
+            icon: Icons.person_remove_outlined,
+            label: 'Remove from Room',
+            color: Colors.redAccent,
+            isDark: isDark,
+            onTap: () async {
+              Navigator.pop(context);
+              final confirm = await showDialog<bool>(
+                context: context,
+                builder: (_) => _ConfirmDialog(
+                  title: 'Remove Member',
+                  message: 'Remove $displayName from this Echo room?',
+                  confirmLabel: 'Remove',
+                  isDark: isDark,
+                ),
+              );
+              if (confirm == true) {
+                await EchoService.removeMember(echoId, memberId);
+              }
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  ECHO ADMIN SHEET (room-level controls)
+// ─────────────────────────────────────────────────────────────
+class _EchoAdminSheet extends StatelessWidget {
+  final Map<String, dynamic> echo;
+  final bool isDark;
+  final bool isOwner;
+  final VoidCallback onDeleted;
+
+  const _EchoAdminSheet({
+    required this.echo,
+    required this.isDark,
+    required this.isOwner,
+    required this.onDeleted,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final echoId = echo['id'] as int;
+    final name = echo['name'] as String? ?? 'Echo';
+
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1A0A2E) : Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Admin Controls',
+            style: GoogleFonts.manrope(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: WerColors.gold,
+            ),
+          ),
+          Text(
+            name,
+            style: TextStyle(
+              color: isDark ? WerColors.darkTextSub : Colors.black45,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // Edit room
+          _AdminActionTile(
+            icon: Icons.edit_outlined,
+            label: 'Edit Room Details',
+            color: WerColors.gold,
+            isDark: isDark,
+            onTap: () {
+              Navigator.pop(context);
+              showModalBottomSheet(
+                context: context,
+                isScrollControlled: true,
+                backgroundColor: Colors.transparent,
+                builder: (_) =>
+                    _EditEchoSheet(echo: echo, isDark: isDark),
+              );
+            },
+          ),
+
+          // Pin a post (nav to posts)
+          _AdminActionTile(
+            icon: Icons.push_pin_outlined,
+            label: 'Manage Pinned Posts',
+            color: const Color(0xFF7B6FE8),
+            isDark: isDark,
+            onTap: () {
+              Navigator.pop(context);
+              // Pin management happens inline via post long-press
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                      'Long-press any post in the Posts tab to pin/unpin it'),
+                  backgroundColor: WerColors.gold,
+                ),
+              );
+            },
+          ),
+
+          // Verify room (owner only — would need platform admin approval in production)
+          if (isOwner)
+            _AdminActionTile(
+              icon: Icons.verified_outlined,
+              label: 'Request Verified Badge',
+              color: WerColors.gold,
+              isDark: isDark,
+              onTap: () {
+                Navigator.pop(context);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Verification request sent to WER team'),
+                    backgroundColor: WerColors.gold,
+                  ),
+                );
+              },
+            ),
+
+          // Delete room (owner only)
+          if (isOwner)
+            _AdminActionTile(
+              icon: Icons.delete_outline,
+              label: 'Delete Echo Room',
+              color: Colors.redAccent,
+              isDark: isDark,
+              onTap: () async {
+                Navigator.pop(context);
+                final confirm = await showDialog<bool>(
+                  context: context,
+                  builder: (_) => _ConfirmDialog(
+                    title: 'Delete Echo Room',
+                    message:
+                        'This will permanently delete "$name" and all its posts. This cannot be undone.',
+                    confirmLabel: 'Delete',
+                    isDark: isDark,
+                    destructive: true,
+                  ),
+                );
+                if (confirm == true) {
+                  await EchoService.deleteEcho(echoId);
+                  onDeleted();
+                }
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  EDIT ECHO SHEET
+// ─────────────────────────────────────────────────────────────
+class _EditEchoSheet extends StatefulWidget {
+  final Map<String, dynamic> echo;
+  final bool isDark;
+  const _EditEchoSheet({required this.echo, required this.isDark});
+
+  @override
+  State<_EditEchoSheet> createState() => _EditEchoSheetState();
+}
+
+class _EditEchoSheetState extends State<_EditEchoSheet> {
+  late TextEditingController _nameCtrl;
+  late TextEditingController _descCtrl;
+  final _tagCtrl = TextEditingController();
+  late bool _isPublic;
+  List<String> _tags = [];
+  File? _pendingCover;
+  File? _newCover;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.echo['name'] as String? ?? '');
+    _descCtrl = TextEditingController(text: widget.echo['description'] as String? ?? '');
+    _isPublic = widget.echo['is_public'] != false;
+    // Pre-fill tags from existing genre string if any
+    final existingGenre = widget.echo['genre'] as String? ?? '';
+    if (existingGenre.isNotEmpty) _tags = [existingGenre];
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _descCtrl.dispose();
+    _tagCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickCover() async {
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+    if (picked == null) return;
+    final compressed = await FlutterImageCompress.compressAndGetFile(
+      picked.path,
+      '${(await getTemporaryDirectory()).path}/echo_cover_edit_preview.jpg',
+      quality: 80,
+      minWidth: 800,
+      minHeight: 800,
+    );
+    if (compressed != null && mounted) {
+      setState(() => _pendingCover = File(compressed.path));
+      _showCoverPreview();
+    }
+  }
+
+  void _showCoverPreview() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => _CoverPreviewSheet(
+        image: _pendingCover!,
+        onConfirm: () {
+          setState(() {
+            _newCover = _pendingCover;
+            _pendingCover = null;
+          });
+          Navigator.pop(context);
+        },
+        onRetake: () {
+          Navigator.pop(context);
+          _pickCover();
+        },
+      ),
+    );
+  }
+
+  void _addTag(String raw) {
+    final tag = raw.trim().replaceAll('#', '').toLowerCase();
+    if (tag.isEmpty || _tags.contains(tag) || _tags.length >= 6) return;
+    setState(() => _tags.add(tag));
+    _tagCtrl.clear();
+  }
+
+  void _removeTag(String tag) => setState(() => _tags.remove(tag));
+
+  Future<void> _save() async {
+    setState(() => _loading = true);
+    try {
+      await EchoService.updateEcho(
+        echoId:       widget.echo['id'] as int,
+        name:         _nameCtrl.text.trim(),
+        description:  _descCtrl.text.trim().isEmpty ? null : _descCtrl.text.trim(),
+        genre:        _tags.isNotEmpty ? _tags.first : '',
+        isPublic:     _isPublic,
+        newCoverImage: _newCover,
+      );
+      if (mounted) {
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Room updated'),
+            backgroundColor: const Color(0xFF1A0A2E),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Error: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final existingCover = widget.echo['cover_url'] as String?;
+
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.85,
+      decoration: const BoxDecoration(
+        color: Color(0xFF0A0116),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: Column(
+        children: [
+          // Handle
+          Container(
+            margin: const EdgeInsets.only(top: 10),
+            width: 36,
+            height: 3,
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.15),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          // Header
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+            child: Row(
+              children: [
+                Text(
+                  'Edit Room',
+                  style: GoogleFonts.manrope(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 17,
+                    color: Colors.white,
+                  ),
+                ),
+                const Spacer(),
+                GestureDetector(
+                  onTap: () => Navigator.pop(context),
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.06),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(Icons.close, color: Colors.white54, size: 16),
+                  ),
+                ),
+              ],
+            ),
+          ),
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 40),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // Cover picker with preview
+                  Center(
+                    child: GestureDetector(
+                      onTap: _pickCover,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 250),
+                        width: 110,
+                        height: 110,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(18),
+                          color: Colors.white.withOpacity(0.04),
+                          border: Border.all(
+                            color: (_newCover != null || existingCover != null)
+                                ? WerColors.gold.withOpacity(0.4)
+                                : Colors.white.withOpacity(0.1),
+                          ),
+                          image: _newCover != null
+                              ? DecorationImage(
+                                  image: FileImage(_newCover!), fit: BoxFit.cover)
+                              : existingCover != null
+                                  ? DecorationImage(
+                                      image: CachedNetworkImageProvider(existingCover),
+                                      fit: BoxFit.cover)
+                                  : null,
+                        ),
+                        child: (_newCover == null && existingCover == null)
+                            ? Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.add_photo_alternate_outlined,
+                                      color: Colors.white.withOpacity(0.3), size: 28),
+                                  const SizedBox(height: 6),
+                                  Text('Cover Art',
+                                      style: TextStyle(
+                                          color: Colors.white.withOpacity(0.25),
+                                          fontSize: 11)),
+                                ],
+                              )
+                            : Align(
+                                alignment: Alignment.bottomRight,
+                                child: Container(
+                                  margin: const EdgeInsets.all(6),
+                                  padding: const EdgeInsets.all(5),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withOpacity(0.7),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: const Icon(Icons.edit,
+                                      color: WerColors.gold, size: 12),
+                                ),
+                              ),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 28),
+
+                  _MinimalLabel('Room Name'),
+                  const SizedBox(height: 8),
+                  _MinimalField(controller: _nameCtrl, hint: 'Room name'),
+
+                  const SizedBox(height: 20),
+
+                  _MinimalLabel('Description'),
+                  const SizedBox(height: 8),
+                  _MinimalField(
+                      controller: _descCtrl,
+                      hint: 'What\'s this room about?',
+                      maxLines: 3),
+
+                  const SizedBox(height: 20),
+
+                  _MinimalLabel('Tags  (max 6)'),
+                  const SizedBox(height: 8),
+                  _MinimalField(
+                    controller: _tagCtrl,
+                    hint: '#afrobeats  #kampala',
+                    onSubmitted: _addTag,
+                    prefixText: '#',
+                  ),
+                  if (_tags.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _tags.map((tag) => GestureDetector(
+                        onTap: () => _removeTag(tag),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.05),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                                color: Colors.white.withOpacity(0.12)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text('#$tag',
+                                  style: const TextStyle(
+                                      color: Colors.white70, fontSize: 12)),
+                              const SizedBox(width: 6),
+                              Icon(Icons.close,
+                                  size: 12,
+                                  color: Colors.white.withOpacity(0.3)),
+                            ],
+                          ),
+                        ),
+                      )).toList(),
+                    ),
+                  ],
+
+                  const SizedBox(height: 20),
+
+                  // Public / Private
                   GestureDetector(
-                    onTap: _pickImage,
+                    onTap: () => setState(() => _isPublic = !_isPublic),
                     child: Container(
-                      height: 200,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 14),
                       decoration: BoxDecoration(
-                        color: isDark
-                            ? Colors.white.withOpacity(0.05)
-                            : Colors.black.withOpacity(0.04),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                            color: WerColors.gold.withOpacity(0.3),
-                            style: BorderStyle.solid),
-                        image: _image != null
-                            ? DecorationImage(
-                                image: FileImage(_image!),
-                                fit: BoxFit.cover)
-                            : null,
+                        color: Colors.white.withOpacity(0.04),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.white.withOpacity(0.07)),
                       ),
-                      child: _image == null
-                          ? Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
+                      child: Row(
+                        children: [
+                          Icon(
+                            _isPublic ? Icons.public : Icons.lock_outline,
+                            color: Colors.white54,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Icon(Icons.add_photo_alternate_outlined,
-                                    color: WerColors.gold, size: 40),
-                                const SizedBox(height: 8),
-                                Text('Tap to add photo',
-                                    style: TextStyle(
-                                        color: isDark
-                                            ? WerColors.darkTextSub
-                                            : Colors.black45)),
+                                Text(
+                                  _isPublic ? 'Public' : 'Private',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                Text(
+                                  _isPublic ? 'Anyone can find & join' : 'Invite only',
+                                  style: TextStyle(
+                                    color: Colors.white.withOpacity(0.35),
+                                    fontSize: 11,
+                                  ),
+                                ),
                               ],
-                            )
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  TextField(
-                    controller: _textCtrl,
-                    maxLines: 3,
-                    style: TextStyle(
-                        color: isDark ? Colors.white : Colors.black87),
-                    decoration: InputDecoration(
-                      hintText: 'Add a caption...',
-                      hintStyle: TextStyle(
-                          color: isDark ? Colors.white38 : Colors.black38),
-                      filled: true,
-                      fillColor: isDark
-                          ? Colors.white.withOpacity(0.05)
-                          : Colors.black.withOpacity(0.04),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        borderSide: BorderSide.none,
+                            ),
+                          ),
+                          Switch(
+                            value: _isPublic,
+                            onChanged: (v) => setState(() => _isPublic = v),
+                            activeColor: WerColors.gold,
+                            activeTrackColor: WerColors.gold.withOpacity(0.25),
+                            inactiveThumbColor: Colors.white24,
+                            inactiveTrackColor: Colors.white.withOpacity(0.08),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
 
-                  _SongTagPicker(
-                    isDark: isDark,
-                    onPicked: (id, title) =>
-                        setState(() { _songId = id; _songTitle = title; }),
-                    selectedTitle: _songTitle,
+                  const SizedBox(height: 32),
+
+                  // Save button
+                  SizedBox(
+                    width: double.infinity,
+                    child: GestureDetector(
+                      onTap: _loading ? null : _save,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        decoration: BoxDecoration(
+                          color: _loading
+                              ? Colors.white.withOpacity(0.05)
+                              : const Color(0xFF1A0A2E),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: _loading
+                                ? Colors.white.withOpacity(0.08)
+                                : WerColors.gold.withOpacity(0.4),
+                          ),
+                        ),
+                        child: Center(
+                          child: _loading
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 1.5, color: WerColors.gold),
+                                )
+                              : Text(
+                                  'Save Changes',
+                                  style: GoogleFonts.manrope(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: WerColors.gold,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -699,136 +3895,471 @@ class _StoryComposerState extends State<_StoryComposer> {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  STORY VIEW SCREEN
+//  ECHO POST CARD — with admin actions (pin, delete)
 // ─────────────────────────────────────────────────────────────
-class _StoryViewScreen extends StatelessWidget {
-  final Map<String, dynamic> story;
-  const _StoryViewScreen({required this.story});
+class _EchoPostCard extends StatelessWidget {
+  final Map<String, dynamic> post;
+  final bool isDark;
+  final bool isAdmin;
+  final int echoId;
+
+  const _EchoPostCard({
+    required this.post,
+    required this.isDark,
+    required this.isAdmin,
+    required this.echoId,
+  });
+
+  void _showPostActions(BuildContext context) {
+    final isPinned = post['is_pinned'] == true;
+    final postId = post['id'] as int;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => Container(
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF1A0A2E) : Colors.white,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _AdminActionTile(
+              icon: isPinned ? Icons.push_pin : Icons.push_pin_outlined,
+              label: isPinned ? 'Unpin Post' : 'Pin Post',
+              color: WerColors.gold,
+              isDark: isDark,
+              onTap: () async {
+                Navigator.pop(context);
+                await EchoService.setPinPost(echoId, postId, !isPinned);
+              },
+            ),
+            _AdminActionTile(
+              icon: Icons.delete_outline,
+              label: 'Delete Post',
+              color: Colors.redAccent,
+              isDark: isDark,
+              onTap: () async {
+                Navigator.pop(context);
+                final confirm = await showDialog<bool>(
+                  context: context,
+                  builder: (_) => _ConfirmDialog(
+                    title: 'Delete Post',
+                    message: 'Remove this post from the Echo room?',
+                    confirmLabel: 'Delete',
+                    isDark: isDark,
+                    destructive: true,
+                  ),
+                );
+                if (confirm == true) {
+                  await EchoService.deleteEchoPost(echoId, postId);
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: GestureDetector(
-        onTap: () => Navigator.pop(context),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (story['imageUrl'] != null)
-              CachedNetworkImage(
-                imageUrl: story['imageUrl'],
-                fit: BoxFit.contain,
-              )
-            else
-              Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Color(0xFF0D0118), Color(0xFF1A0A2E)],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                  ),
-                ),
-              ),
+    final p = post;
+    final displayName = p['users']?['display_name'] as String? ??
+        p['display_name'] as String? ??
+        'Artist';
+    final photoUrl =
+        p['users']?['photo_url'] as String? ?? p['photo_url'] as String?;
+    final createdAt = p['created_at'] as String?;
+    final imageUrl = p['image_url'] as String?;
+    final text = p['text'] as String?;
+    final isVoicePost = p['voice_url'] != null;
+    final isPinned = p['is_pinned'] == true;
 
-            Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withOpacity(0.4),
-                    Colors.transparent,
-                    Colors.black.withOpacity(0.6),
-                  ],
-                ),
-              ),
-            ),
-
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 18,
-                      backgroundImage: story['photoUrl'] != null
-                          ? CachedNetworkImageProvider(story['photoUrl'])
-                          : null,
-                      child: story['photoUrl'] == null
-                          ? Text(
-                              (story['displayName'] ?? 'U')[0].toUpperCase(),
-                              style: const TextStyle(color: WerColors.gold))
-                          : null,
+    return GestureDetector(
+      onLongPress: isAdmin ? () => _showPostActions(context) : null,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        decoration: BoxDecoration(
+          color: isDark
+              ? Colors.white.withOpacity(0.05)
+              : Colors.white.withOpacity(0.85),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isPinned
+                ? WerColors.gold.withOpacity(0.4)
+                : Colors.white.withOpacity(isDark ? 0.08 : 0.5),
+            width: isPinned ? 1.5 : 1,
+          ),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Pinned indicator
+                if (isPinned)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: WerColors.gold.withOpacity(0.1),
+                      border: Border(
+                        bottom: BorderSide(
+                            color: WerColors.gold.withOpacity(0.2)),
+                      ),
                     ),
-                    const SizedBox(width: 10),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(story['displayName'] ?? 'User',
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold)),
-                        if (story['timestamp'] != null)
-                          Text(
-                            timeago.format(
-                                (story['timestamp'] as Timestamp).toDate()),
-                            style: const TextStyle(
-                                color: Colors.white70, fontSize: 11),
+                    child: Row(
+                      children: const [
+                        Icon(Icons.push_pin, color: WerColors.gold, size: 12),
+                        SizedBox(width: 6),
+                        Text(
+                          'Pinned Post',
+                          style: TextStyle(
+                            color: WerColors.gold,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
                           ),
+                        ),
                       ],
                     ),
-                    const Spacer(),
-                    IconButton(
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close, color: Colors.white),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+                  ),
 
-            Positioned(
-              bottom: 40,
-              left: 20,
-              right: 20,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (story['text'] != null && story['text'].isNotEmpty)
-                    Text(story['text'],
-                        style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500)),
-                  if (story['songTitle'] != null) ...[
-                    const SizedBox(height: 8),
-                    Container(
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 20,
+                        backgroundColor: WerColors.purple.withOpacity(0.3),
+                        backgroundImage: photoUrl != null
+                            ? CachedNetworkImageProvider(photoUrl)
+                            : null,
+                        child: photoUrl == null
+                            ? Text(displayName[0].toUpperCase(),
+                                style:
+                                    const TextStyle(color: WerColors.gold))
+                            : null,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  displayName,
+                                  style: TextStyle(
+                                    color: isDark
+                                        ? Colors.white
+                                        : Colors.black87,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: WerColors.gold.withOpacity(0.15),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                        color: WerColors.gold.withOpacity(0.3)),
+                                  ),
+                                  child: const Text(
+                                    '🎵 Artist',
+                                    style: TextStyle(
+                                      color: WerColors.gold,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (createdAt != null)
+                              Text(
+                                timeago.format(
+                                    DateTime.parse(createdAt).toLocal()),
+                                style: TextStyle(
+                                  color: isDark
+                                      ? WerColors.darkTextSub
+                                      : Colors.black45,
+                                  fontSize: 11,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (isAdmin)
+                        GestureDetector(
+                          onTap: () => _showPostActions(context),
+                          child: const Icon(Icons.more_vert,
+                              color: Colors.white38, size: 18),
+                        ),
+                    ],
+                  ),
+                ),
+                if (text != null && text.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                    child: Text(
+                      text,
+                      style: TextStyle(
+                        color: isDark ? Colors.white : Colors.black87,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                if (imageUrl != null)
+                  CachedNetworkImage(
+                    imageUrl: imageUrl,
+                    width: double.infinity,
+                    height: 220,
+                    fit: BoxFit.cover,
+                  ),
+                if (isVoicePost)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                    child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
+                          horizontal: 14, vertical: 10),
                       decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.5),
-                        borderRadius: BorderRadius.circular(20),
+                        color: WerColors.gold.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(16),
                         border: Border.all(
-                            color: WerColors.gold.withOpacity(0.5)),
+                            color: WerColors.gold.withOpacity(0.3)),
                       ),
                       child: Row(
-                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.music_note,
-                              color: WerColors.gold, size: 14),
-                          const SizedBox(width: 6),
-                          Text(story['songTitle'],
-                              style: const TextStyle(
-                                  color: Colors.white, fontSize: 13)),
+                          const Icon(Icons.play_circle_fill,
+                              color: WerColors.gold, size: 28),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Voice Note',
+                                  style: TextStyle(
+                                    color: WerColors.gold,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                                Text(
+                                  p['voice_duration'] ?? '0:00',
+                                  style: TextStyle(
+                                    color: isDark
+                                        ? WerColors.darkTextSub
+                                        : Colors.black45,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.mic, color: WerColors.gold, size: 16),
                         ],
                       ),
                     ),
-                  ],
-                ],
+                  ),
+                const SizedBox(height: 12),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  ADMIN ACTION TILE
+// ─────────────────────────────────────────────────────────────
+class _AdminActionTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final bool isDark;
+  final VoidCallback onTap;
+
+  const _AdminActionTile({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.isDark,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: color.withOpacity(0.2)),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: color, size: 20),
+            const SizedBox(width: 14),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontWeight: FontWeight.w600,
+                fontSize: 14,
+              ),
+            ),
+            const Spacer(),
+            Icon(Icons.arrow_forward_ios, color: color.withOpacity(0.5), size: 14),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  CONFIRM DIALOG
+// ─────────────────────────────────────────────────────────────
+class _ConfirmDialog extends StatelessWidget {
+  final String title;
+  final String message;
+  final String confirmLabel;
+  final bool isDark;
+  final bool destructive;
+
+  const _ConfirmDialog({
+    required this.title,
+    required this.message,
+    required this.confirmLabel,
+    required this.isDark,
+    this.destructive = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: isDark ? const Color(0xFF1A0A2E) : Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Text(
+        title,
+        style: GoogleFonts.manrope(
+          color: destructive ? Colors.redAccent : WerColors.gold,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      content: Text(
+        message,
+        style: TextStyle(
+          color: isDark ? Colors.white70 : Colors.black54,
+          fontSize: 14,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(
+            'Cancel',
+            style: TextStyle(
+              color: isDark ? Colors.white38 : Colors.black38,
+            ),
+          ),
+        ),
+        GestureDetector(
+          onTap: () => Navigator.pop(context, true),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: BoxDecoration(
+              color: destructive ? Colors.redAccent : WerColors.gold,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              confirmLabel,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  DM CHAT SCREEN — placeholder
+// ─────────────────────────────────────────────────────────────
+class DmChatScreen extends StatelessWidget {
+  final String conversationId;
+  final Map<String, dynamic> otherUser;
+  const DmChatScreen({
+    super.key,
+    required this.conversationId,
+    required this.otherUser,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final displayName = otherUser['display_name'] as String? ?? 'User';
+    final photoUrl = otherUser['photo_url'] as String?;
+
+    return Scaffold(
+      backgroundColor:
+          isDark ? const Color(0xFF0D0118) : const Color(0xFFF5F0FF),
+      appBar: AppBar(
+        backgroundColor:
+            isDark ? const Color(0xFF0D0118) : const Color(0xFFF5F0FF),
+        elevation: 0,
+        leading: GestureDetector(
+          onTap: () => Navigator.pop(context),
+          child: const Icon(Icons.arrow_back, color: WerColors.gold),
+        ),
+        title: Row(
+          children: [
+            CircleAvatar(
+              radius: 18,
+              backgroundColor: WerColors.purple.withOpacity(0.3),
+              backgroundImage: photoUrl != null
+                  ? CachedNetworkImageProvider(photoUrl)
+                  : null,
+              child: photoUrl == null
+                  ? Text(displayName[0].toUpperCase(),
+                      style: const TextStyle(color: WerColors.gold))
+                  : null,
+            ),
+            const SizedBox(width: 10),
+            Text(
+              displayName,
+              style: GoogleFonts.manrope(
+                color: isDark ? Colors.white : Colors.black87,
+                fontWeight: FontWeight.w700,
+                fontSize: 16,
               ),
             ),
           ],
+        ),
+      ),
+      body: Center(
+        child: Text(
+          '💬 Chat UI — coming soon',
+          style: TextStyle(
+            color: isDark ? WerColors.darkTextSub : Colors.black45,
+          ),
         ),
       ),
     );
@@ -842,10 +4373,11 @@ class _SongTagPicker extends StatelessWidget {
   final bool isDark;
   final Function(String id, String title) onPicked;
   final String? selectedTitle;
-  const _SongTagPicker(
-      {required this.isDark,
-      required this.onPicked,
-      required this.selectedTitle});
+  const _SongTagPicker({
+    required this.isDark,
+    required this.onPicked,
+    required this.selectedTitle,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -859,9 +4391,10 @@ class _SongTagPicker extends StatelessWidget {
               : Colors.black.withOpacity(0.04),
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-              color: selectedTitle != null
-                  ? WerColors.gold.withOpacity(0.5)
-                  : Colors.white.withOpacity(0.1)),
+            color: selectedTitle != null
+                ? WerColors.gold.withOpacity(0.5)
+                : Colors.white.withOpacity(0.1),
+          ),
         ),
         child: Row(
           children: [
@@ -870,9 +4403,10 @@ class _SongTagPicker extends StatelessWidget {
             Text(
               selectedTitle ?? 'Tag a song (optional)',
               style: TextStyle(
-                  color: selectedTitle != null
-                      ? WerColors.gold
-                      : (isDark ? Colors.white38 : Colors.black38)),
+                color: selectedTitle != null
+                    ? WerColors.gold
+                    : (isDark ? Colors.white38 : Colors.black38),
+              ),
             ),
           ],
         ),
@@ -890,7 +4424,7 @@ class _SongTagPicker extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  SONG PICKER SHEET — reads from Supabase
+//  SONG PICKER SHEET
 // ─────────────────────────────────────────────────────────────
 class _SongPickerSheet extends StatelessWidget {
   final bool isDark;
@@ -912,38 +4446,48 @@ class _SongPickerSheet extends StatelessWidget {
             width: 40,
             height: 4,
             decoration: BoxDecoration(
-                color: Colors.grey.withOpacity(0.3),
-                borderRadius: BorderRadius.circular(2)),
+              color: Colors.grey.withOpacity(0.3),
+              borderRadius: BorderRadius.circular(2),
+            ),
           ),
           Padding(
             padding: const EdgeInsets.all(16),
-            child: Text('Tag a Song',
-                style: GoogleFonts.syne(
-                    fontWeight: FontWeight.w700,
-                    color: WerColors.gold,
-                    fontSize: 16)),
+            child: Text(
+              'Tag a Song',
+              style: GoogleFonts.manrope(
+                fontWeight: FontWeight.w700,
+                color: WerColors.gold,
+                fontSize: 16,
+              ),
+            ),
           ),
-          // ✅ FIX: read from Supabase via StreamBuilder
           Expanded(
             child: StreamBuilder<List<Map<String, dynamic>>>(
               stream: SongService.streamAllSongs(),
               builder: (ctx, snap) {
-                if (!snap.hasData) return const Center(
-                    child: CircularProgressIndicator(color: WerColors.gold));
+                if (!snap.hasData) {
+                  return const Center(
+                    child: CircularProgressIndicator(color: WerColors.gold),
+                  );
+                }
                 final songs = snap.data!.take(30).toList();
                 return ListView(
                   children: songs.map((song) {
                     return ListTile(
-                      leading: const Icon(Icons.music_note,
-                          color: WerColors.gold),
-                      title: Text(song['title'] ?? 'Unknown',
-                          style: TextStyle(
-                              color: isDark ? Colors.white : Colors.black87)),
-                      subtitle: Text(song['artist'] ?? '',
-                          style: TextStyle(
-                              color: isDark
-                                  ? WerColors.darkTextSub
-                                  : Colors.black45)),
+                      leading:
+                          const Icon(Icons.music_note, color: WerColors.gold),
+                      title: Text(
+                        song['title'] ?? 'Unknown',
+                        style: TextStyle(
+                          color: isDark ? Colors.white : Colors.black87,
+                        ),
+                      ),
+                      subtitle: Text(
+                        song['artist'] ?? '',
+                        style: TextStyle(
+                          color: isDark ? WerColors.darkTextSub : Colors.black45,
+                        ),
+                      ),
                       onTap: () {
                         onPicked(
                           song['id'].toString(),
@@ -960,1041 +4504,5 @@ class _SongPickerSheet extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  FEED TAB — reads from Firestore (post metadata)
-// ─────────────────────────────────────────────────────────────
-class _FeedTab extends StatelessWidget {
-  final bool isDark;
-  const _FeedTab({required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('posts')
-          .orderBy('timestamp', descending: true)
-          .limit(30)
-          .snapshots(),
-      builder: (context, snap) {
-        if (snap.connectionState == ConnectionState.waiting) {
-          return const Center(
-              child: CircularProgressIndicator(color: WerColors.gold));
-        }
-        if (!snap.hasData || snap.data!.docs.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text('🎵', style: TextStyle(fontSize: 56)),
-                const SizedBox(height: 12),
-                Text('No posts yet',
-                    style: TextStyle(
-                        color: isDark ? Colors.white70 : Colors.black54,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold)),
-                Text('Be the first to post!',
-                    style: TextStyle(
-                        color: isDark
-                            ? WerColors.darkTextSub
-                            : Colors.black38)),
-              ],
-            ),
-          );
-        }
-        return ListView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 160),
-          itemCount: snap.data!.docs.length,
-          itemBuilder: (_, i) {
-            final data =
-                snap.data!.docs[i].data() as Map<String, dynamic>;
-            final docId = snap.data!.docs[i].id;
-            return _PostCard(
-                data: data, docId: docId, isDark: isDark);
-          },
-        );
-      },
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  POST CARD
-// ─────────────────────────────────────────────────────────────
-class _PostCard extends StatefulWidget {
-  final Map<String, dynamic> data;
-  final String docId;
-  final bool isDark;
-  const _PostCard(
-      {required this.data, required this.docId, required this.isDark});
-
-  @override
-  State<_PostCard> createState() => _PostCardState();
-}
-
-class _PostCardState extends State<_PostCard> {
-  bool _showComments = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final d = widget.data;
-    final isDark = widget.isDark;
-    final user = FirebaseAuth.instance.currentUser;
-    final likes = List<String>.from(d['likes'] ?? []);
-    final isLiked = likes.contains(user?.uid);
-    final timestamp = d['timestamp'] as Timestamp?;
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration: BoxDecoration(
-        color: isDark
-            ? Colors.white.withOpacity(0.05)
-            : Colors.white.withOpacity(0.85),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-            color: Colors.white.withOpacity(isDark ? 0.08 : 0.5)),
-        boxShadow: [
-          BoxShadow(
-              color: Colors.black.withOpacity(isDark ? 0.2 : 0.06),
-              blurRadius: 12,
-              offset: const Offset(0, 3)),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 20,
-                      backgroundColor: WerColors.purple.withOpacity(0.3),
-                      backgroundImage: d['photoUrl'] != null
-                          ? CachedNetworkImageProvider(d['photoUrl'])
-                          : null,
-                      child: d['photoUrl'] == null
-                          ? Text(
-                              (d['displayName'] ?? 'U')[0].toUpperCase(),
-                              style:
-                                  const TextStyle(color: WerColors.gold))
-                          : null,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(d['displayName'] ?? 'User',
-                              style: TextStyle(
-                                  color: isDark
-                                      ? Colors.white
-                                      : Colors.black87,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14)),
-                          if (timestamp != null)
-                            Text(
-                              timeago.format(timestamp.toDate()),
-                              style: TextStyle(
-                                  color: isDark
-                                      ? WerColors.darkTextSub
-                                      : Colors.black45,
-                                  fontSize: 11),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              if (d['text'] != null && d['text'].toString().isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                  child: Text(d['text'],
-                      style: TextStyle(
-                          color: isDark ? Colors.white : Colors.black87,
-                          fontSize: 14)),
-                ),
-
-              if (d['imageUrl'] != null)
-                ClipRRect(
-                  borderRadius: const BorderRadius.vertical(
-                      bottom: Radius.zero),
-                  child: CachedNetworkImage(
-                    imageUrl: d['imageUrl'],
-                    width: double.infinity,
-                    height: 220,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-
-              if (d['songTitle'] != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: WerColors.gold.withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                          color: WerColors.gold.withOpacity(0.3)),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.music_note,
-                            color: WerColors.gold, size: 14),
-                        const SizedBox(width: 6),
-                        Text(d['songTitle'],
-                            style: const TextStyle(
-                                color: WerColors.gold, fontSize: 12)),
-                      ],
-                    ),
-                  ),
-                ),
-
-              Padding(
-                padding:
-                    const EdgeInsets.fromLTRB(14, 10, 14, 12),
-                child: Row(
-                  children: [
-                    GestureDetector(
-                      onTap: () => _toggleLike(
-                          widget.docId, likes, user?.uid ?? ''),
-                      child: Row(children: [
-                        Icon(
-                            isLiked
-                                ? Icons.favorite
-                                : Icons.favorite_border,
-                            color: isLiked
-                                ? Colors.red
-                                : (isDark
-                                    ? Colors.white54
-                                    : Colors.black45),
-                            size: 20),
-                        const SizedBox(width: 4),
-                        Text('${likes.length}',
-                            style: TextStyle(
-                                color: isDark
-                                    ? Colors.white54
-                                    : Colors.black45,
-                                fontSize: 13)),
-                      ]),
-                    ),
-                    const SizedBox(width: 20),
-                    GestureDetector(
-                      onTap: () => setState(
-                          () => _showComments = !_showComments),
-                      child: Row(children: [
-                        Icon(Icons.chat_bubble_outline,
-                            color: isDark
-                                ? Colors.white54
-                                : Colors.black45,
-                            size: 20),
-                        const SizedBox(width: 4),
-                        StreamBuilder<QuerySnapshot>(
-                          stream: FirebaseFirestore.instance
-                              .collection('posts')
-                              .doc(widget.docId)
-                              .collection('comments')
-                              .snapshots(),
-                          builder: (_, s) => Text(
-                              '${s.data?.docs.length ?? 0}',
-                              style: TextStyle(
-                                  color: isDark
-                                      ? Colors.white54
-                                      : Colors.black45,
-                                  fontSize: 13)),
-                        ),
-                      ]),
-                    ),
-                    const SizedBox(width: 20),
-                    GestureDetector(
-                      onTap: () {},
-                      child: Icon(Icons.share_outlined,
-                          color:
-                              isDark ? Colors.white54 : Colors.black45,
-                          size: 20),
-                    ),
-                  ],
-                ),
-              ),
-
-              if (_showComments)
-                _CommentsSection(
-                    postId: widget.docId, isDark: isDark),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _toggleLike(String postId, List<String> likes, String uid) {
-    if (uid.isEmpty) return;
-    final ref =
-        FirebaseFirestore.instance.collection('posts').doc(postId);
-    if (likes.contains(uid)) {
-      ref.update({'likes': FieldValue.arrayRemove([uid])});
-    } else {
-      ref.update({'likes': FieldValue.arrayUnion([uid])});
-    }
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  COMMENTS SECTION
-// ─────────────────────────────────────────────────────────────
-class _CommentsSection extends StatefulWidget {
-  final String postId;
-  final bool isDark;
-  const _CommentsSection(
-      {required this.postId, required this.isDark});
-
-  @override
-  State<_CommentsSection> createState() => _CommentsSectionState();
-}
-
-class _CommentsSectionState extends State<_CommentsSection> {
-  final _ctrl = TextEditingController();
-  String? _replyToId;
-  String? _replyToName;
-  final user = FirebaseAuth.instance.currentUser;
-
-  Future<void> _postComment() async {
-    final text = _ctrl.text.trim();
-    if (text.isEmpty || user == null) return;
-
-    // ✅ FIX: read from Supabase (snake_case)
-    final userData = await UserService.getUser(user!.uid);
-    final displayName = userData?['display_name'] ?? user!.displayName ?? 'User';
-    final photoUrl = userData?['photo_url'] as String?;
-
-    await FirebaseFirestore.instance
-        .collection('posts')
-        .doc(widget.postId)
-        .collection('comments')
-        .add({
-      'userId': user!.uid,
-      'displayName': displayName,
-      'photoUrl': photoUrl,
-      'text': text,
-      'replyToId': _replyToId,
-      'replyToName': _replyToName,
-      'likes': [],
-      'timestamp': FieldValue.serverTimestamp(),
-    });
-
-    _ctrl.clear();
-    setState(() {
-      _replyToId = null;
-      _replyToName = null;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = widget.isDark;
-    return Container(
-      decoration: BoxDecoration(
-        color: isDark
-            ? Colors.black.withOpacity(0.2)
-            : Colors.black.withOpacity(0.03),
-        borderRadius: const BorderRadius.vertical(
-            bottom: Radius.circular(20)),
-      ),
-      child: Column(
-        children: [
-          StreamBuilder<QuerySnapshot>(
-            stream: FirebaseFirestore.instance
-                .collection('posts')
-                .doc(widget.postId)
-                .collection('comments')
-                .orderBy('timestamp')
-                .snapshots(),
-            builder: (ctx, snap) {
-              if (!snap.hasData || snap.data!.docs.isEmpty) {
-                return Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Text('No comments yet. Be first! 👇',
-                      style: TextStyle(
-                          color: isDark
-                              ? WerColors.darkTextSub
-                              : Colors.black45,
-                          fontSize: 13)),
-                );
-              }
-              return Column(
-                children: snap.data!.docs.map((doc) {
-                  final c = doc.data() as Map<String, dynamic>;
-                  final isReply = c['replyToId'] != null;
-                  return _CommentTile(
-                    comment: c,
-                    commentId: doc.id,
-                    postId: widget.postId,
-                    isDark: isDark,
-                    isReply: isReply,
-                    onReply: (id, name) {
-                      setState(() {
-                        _replyToId = id;
-                        _replyToName = name;
-                      });
-                    },
-                  );
-                }).toList(),
-              );
-            },
-          ),
-
-          if (_replyToName != null)
-            Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-              child: Row(
-                children: [
-                  Text('Replying to $_replyToName',
-                      style: const TextStyle(
-                          color: WerColors.gold, fontSize: 12)),
-                  const Spacer(),
-                  GestureDetector(
-                    onTap: () => setState(
-                        () { _replyToId = null; _replyToName = null; }),
-                    child: const Icon(Icons.close,
-                        color: WerColors.gold, size: 16),
-                  ),
-                ],
-              ),
-            ),
-
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _ctrl,
-                    style: TextStyle(
-                        color: isDark ? Colors.white : Colors.black87,
-                        fontSize: 13),
-                    decoration: InputDecoration(
-                      hintText: _replyToName != null
-                          ? 'Reply to $_replyToName...'
-                          : 'Add a comment...',
-                      hintStyle: TextStyle(
-                          color: isDark
-                              ? Colors.white38
-                              : Colors.black38,
-                          fontSize: 13),
-                      filled: true,
-                      fillColor: isDark
-                          ? Colors.white.withOpacity(0.06)
-                          : Colors.black.withOpacity(0.04),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(20),
-                        borderSide: BorderSide.none,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 10),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                GestureDetector(
-                  onTap: _postComment,
-                  child: Container(
-                    width: 36,
-                    height: 36,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                          colors: [WerColors.goldLight, WerColors.gold]),
-                    ),
-                    child: const Icon(Icons.send,
-                        color: Colors.black, size: 16),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  COMMENT TILE
-// ─────────────────────────────────────────────────────────────
-class _CommentTile extends StatelessWidget {
-  final Map<String, dynamic> comment;
-  final String commentId;
-  final String postId;
-  final bool isDark;
-  final bool isReply;
-  final Function(String id, String name) onReply;
-
-  const _CommentTile({
-    required this.comment,
-    required this.commentId,
-    required this.postId,
-    required this.isDark,
-    required this.isReply,
-    required this.onReply,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-    final likes = List<String>.from(comment['likes'] ?? []);
-    final isLiked = likes.contains(user?.uid);
-
-    return Padding(
-      padding: EdgeInsets.fromLTRB(isReply ? 48 : 14, 8, 14, 0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          CircleAvatar(
-            radius: 14,
-            backgroundColor: WerColors.purple.withOpacity(0.3),
-            backgroundImage: comment['photoUrl'] != null
-                ? CachedNetworkImageProvider(comment['photoUrl'])
-                : null,
-            child: comment['photoUrl'] == null
-                ? Text(
-                    (comment['displayName'] ?? 'U')[0].toUpperCase(),
-                    style: const TextStyle(
-                        color: WerColors.gold, fontSize: 10))
-                : null,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (comment['replyToName'] != null)
-                  Text('↩ ${comment['replyToName']}',
-                      style: const TextStyle(
-                          color: WerColors.gold,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600)),
-                RichText(
-                  text: TextSpan(
-                    style: TextStyle(
-                        color: isDark ? Colors.white : Colors.black87,
-                        fontSize: 13),
-                    children: [
-                      TextSpan(
-                        text: '${comment['displayName'] ?? 'User'}  ',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      TextSpan(text: comment['text'] ?? ''),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    if (comment['timestamp'] != null)
-                      Text(
-                        timeago.format(
-                            (comment['timestamp'] as Timestamp).toDate()),
-                        style: TextStyle(
-                            color: isDark
-                                ? WerColors.darkTextSub
-                                : Colors.black38,
-                            fontSize: 10),
-                      ),
-                    const SizedBox(width: 12),
-                    GestureDetector(
-                      onTap: () => onReply(
-                          commentId, comment['displayName'] ?? 'User'),
-                      child: Text('Reply',
-                          style: TextStyle(
-                              color: WerColors.gold.withOpacity(0.8),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600)),
-                    ),
-                    const SizedBox(width: 12),
-                    GestureDetector(
-                      onTap: () => _toggleLike(likes, user?.uid ?? ''),
-                      child: Row(children: [
-                        Icon(
-                            isLiked
-                                ? Icons.favorite
-                                : Icons.favorite_border,
-                            color: isLiked ? Colors.red : Colors.grey,
-                            size: 13),
-                        const SizedBox(width: 3),
-                        Text('${likes.length}',
-                            style: const TextStyle(
-                                color: Colors.grey, fontSize: 11)),
-                      ]),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _toggleLike(List<String> likes, String uid) {
-    if (uid.isEmpty) return;
-    final ref = FirebaseFirestore.instance
-        .collection('posts')
-        .doc(postId)
-        .collection('comments')
-        .doc(commentId);
-    if (likes.contains(uid)) {
-      ref.update({'likes': FieldValue.arrayRemove([uid])});
-    } else {
-      ref.update({'likes': FieldValue.arrayUnion([uid])});
-    }
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  POST COMPOSER — reads user from Supabase, uploads image to R2
-// ─────────────────────────────────────────────────────────────
-class _PostComposer extends StatefulWidget {
-  const _PostComposer();
-  @override
-  State<_PostComposer> createState() => _PostComposerState();
-}
-
-class _PostComposerState extends State<_PostComposer> {
-  final _textCtrl = TextEditingController();
-  File? _image;
-  String? _songId;
-  String? _songTitle;
-  bool _uploading = false;
-  final user = FirebaseAuth.instance.currentUser;
-
-  Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: ImageSource.gallery);
-    if (picked == null) return;
-    final dir = await getTemporaryDirectory();
-    final outPath =
-        '${dir.path}/post_${DateTime.now().millisecondsSinceEpoch}.jpg';
-    final result = await FlutterImageCompress.compressAndGetFile(
-      picked.path, outPath, quality: 80, minWidth: 1200, minHeight: 1200,
-    );
-    if (result != null) setState(() => _image = File(result.path));
-  }
-
-  Future<void> _post() async {
-    final text = _textCtrl.text.trim();
-    if (text.isEmpty && _image == null) return;
-    setState(() => _uploading = true);
-
-    try {
-      String? imageUrl;
-      if (_image != null) {
-        final ts = DateTime.now().millisecondsSinceEpoch;
-        // ✅ uploads to R2
-        imageUrl = await R2Service.upload(
-          file: _image!,
-          folder: 'posts',
-          fileName: '${user!.uid}_$ts.jpg',
-          contentType: 'image/jpeg',
-        );
-        if (imageUrl == null) throw Exception('Image upload failed');
-      }
-
-      // ✅ FIX: read user data from Supabase (snake_case), not Firestore
-      final userData = await UserService.getUser(user!.uid);
-      final displayName = userData?['display_name'] ?? user!.displayName ?? 'User';
-      final photoUrl = userData?['photo_url'] as String?;
-
-      await FirebaseFirestore.instance.collection('posts').add({
-        'userId': user!.uid,
-        'displayName': displayName,
-        'photoUrl': photoUrl,   // ✅ now correctly reads from Supabase
-        'text': text,
-        'imageUrl': imageUrl,   // ✅ R2 URL
-        'songId': _songId,
-        'songTitle': _songTitle,
-        'likes': [],
-        'timestamp': FieldValue.serverTimestamp(),
-      });
-
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      setState(() => _uploading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e'), backgroundColor: Colors.red));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.9,
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1A0A2E) : Colors.white,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      child: Column(
-        children: [
-          Container(
-            margin: const EdgeInsets.only(top: 12),
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-                color: Colors.grey.withOpacity(0.3),
-                borderRadius: BorderRadius.circular(2)),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('New Post',
-                    style: GoogleFonts.syne(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 18,
-                        color: WerColors.gold)),
-                _uploading
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: WerColors.gold))
-                    : GestureDetector(
-                        onTap: _post,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 20, vertical: 8),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(colors: [
-                              WerColors.goldLight,
-                              WerColors.gold
-                            ]),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: const Text('Post',
-                              style: TextStyle(
-                                  color: Colors.black,
-                                  fontWeight: FontWeight.bold)),
-                        ),
-                      ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Column(
-                children: [
-                  TextField(
-                    controller: _textCtrl,
-                    maxLines: 4,
-                    style: TextStyle(
-                        color: isDark ? Colors.white : Colors.black87),
-                    decoration: InputDecoration(
-                      hintText: "What's on your mind?",
-                      hintStyle: TextStyle(
-                          color:
-                              isDark ? Colors.white38 : Colors.black38),
-                      filled: true,
-                      fillColor: isDark
-                          ? Colors.white.withOpacity(0.05)
-                          : Colors.black.withOpacity(0.04),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  GestureDetector(
-                    onTap: _pickImage,
-                    child: Container(
-                      height: _image != null ? 200 : 80,
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? Colors.white.withOpacity(0.05)
-                            : Colors.black.withOpacity(0.04),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                            color: WerColors.gold.withOpacity(0.3)),
-                        image: _image != null
-                            ? DecorationImage(
-                                image: FileImage(_image!),
-                                fit: BoxFit.cover)
-                            : null,
-                      ),
-                      child: _image == null
-                          ? Row(
-                              mainAxisAlignment:
-                                  MainAxisAlignment.center,
-                              children: [
-                                const Icon(Icons.image_outlined,
-                                    color: WerColors.gold),
-                                const SizedBox(width: 8),
-                                Text('Add Photo',
-                                    style: TextStyle(
-                                        color: isDark
-                                            ? WerColors.darkTextSub
-                                            : Colors.black45)),
-                              ],
-                            )
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  _SongTagPicker(
-                    isDark: isDark,
-                    onPicked: (id, title) => setState(
-                        () { _songId = id; _songTitle = title; }),
-                    selectedTitle: _songTitle,
-                  ),
-                  const SizedBox(height: 20),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  EVENTS TAB
-// ─────────────────────────────────────────────────────────────
-class _EventsTab extends StatelessWidget {
-  final bool isDark;
-  const _EventsTab({required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('events')
-          .orderBy('date')
-          .snapshots(),
-      builder: (context, snap) {
-        if (snap.connectionState == ConnectionState.waiting) {
-          return const Center(
-              child: CircularProgressIndicator(color: WerColors.gold));
-        }
-        if (!snap.hasData || snap.data!.docs.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text('🎤', style: TextStyle(fontSize: 56)),
-                const SizedBox(height: 12),
-                Text('No events yet',
-                    style: TextStyle(
-                        color: isDark ? Colors.white70 : Colors.black54,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16)),
-                Text('Check back soon!',
-                    style: TextStyle(
-                        color: isDark
-                            ? WerColors.darkTextSub
-                            : Colors.black38)),
-              ],
-            ),
-          );
-        }
-        return ListView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 160),
-          itemCount: snap.data!.docs.length,
-          itemBuilder: (_, i) {
-            final e = snap.data!.docs[i].data() as Map<String, dynamic>;
-            final docId = snap.data!.docs[i].id;
-            return _EventCard(event: e, docId: docId, isDark: isDark);
-          },
-        );
-      },
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  EVENT CARD
-// ─────────────────────────────────────────────────────────────
-class _EventCard extends StatelessWidget {
-  final Map<String, dynamic> event;
-  final String docId;
-  final bool isDark;
-  const _EventCard(
-      {required this.event, required this.docId, required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-    final attendees = List<String>.from(event['attendees'] ?? []);
-    final isGoing = attendees.contains(user?.uid);
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration: BoxDecoration(
-        color: isDark
-            ? Colors.white.withOpacity(0.05)
-            : Colors.white.withOpacity(0.85),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-            color: Colors.white.withOpacity(isDark ? 0.08 : 0.5)),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: WerColors.gold.withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                            color: WerColors.gold.withOpacity(0.4)),
-                      ),
-                      child: const Text('🎤',
-                          style: TextStyle(fontSize: 22)),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(event['title'] ?? 'Event',
-                              style: TextStyle(
-                                  color: isDark
-                                      ? Colors.white
-                                      : Colors.black87,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 15)),
-                          Text(event['location'] ?? '',
-                              style: TextStyle(
-                                  color: isDark
-                                      ? WerColors.darkTextSub
-                                      : Colors.black54,
-                                  fontSize: 12)),
-                        ],
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () => _toggleRSVP(docId, attendees, user?.uid ?? ''),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 7),
-                        decoration: BoxDecoration(
-                          gradient: isGoing
-                              ? const LinearGradient(colors: [
-                                  WerColors.goldLight,
-                                  WerColors.gold
-                                ])
-                              : null,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                              color: WerColors.gold.withOpacity(0.5)),
-                        ),
-                        child: Text(
-                          isGoing ? '✓ Going' : 'RSVP',
-                          style: TextStyle(
-                              color: isGoing
-                                  ? Colors.black
-                                  : WerColors.gold,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (event['description'] != null) ...[
-                  const SizedBox(height: 10),
-                  Text(event['description'],
-                      style: TextStyle(
-                          color: isDark ? Colors.white70 : Colors.black54,
-                          fontSize: 13),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis),
-                ],
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Icon(Icons.people_outline,
-                        size: 14,
-                        color: isDark ? WerColors.darkTextSub : Colors.black45),
-                    const SizedBox(width: 4),
-                    Text('${attendees.length} going',
-                        style: TextStyle(
-                            color: isDark
-                                ? WerColors.darkTextSub
-                                : Colors.black45,
-                            fontSize: 12)),
-                    if (event['date'] != null) ...[
-                      const SizedBox(width: 16),
-                      Icon(Icons.calendar_today_outlined,
-                          size: 13,
-                          color: isDark
-                              ? WerColors.darkTextSub
-                              : Colors.black45),
-                      const SizedBox(width: 4),
-                      Text(
-                        _formatDate(event['date']),
-                        style: TextStyle(
-                            color: isDark
-                                ? WerColors.darkTextSub
-                                : Colors.black45,
-                            fontSize: 12),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _formatDate(dynamic date) {
-    try {
-      if (date is Timestamp) {
-        final d = date.toDate();
-        return '${d.day}/${d.month}/${d.year}';
-      }
-      return date.toString();
-    } catch (_) {
-      return '';
-    }
-  }
-
-  void _toggleRSVP(String docId, List<String> attendees, String uid) {
-    if (uid.isEmpty) return;
-    final ref =
-        FirebaseFirestore.instance.collection('events').doc(docId);
-    if (attendees.contains(uid)) {
-      ref.update({'attendees': FieldValue.arrayRemove([uid])});
-    } else {
-      ref.update({'attendees': FieldValue.arrayUnion([uid])});
-    }
   }
 }

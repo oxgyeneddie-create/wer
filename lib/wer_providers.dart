@@ -8,11 +8,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 class WerFontProvider extends ChangeNotifier {
   static const _key = 'wer_font';
 
-  // All valid options shown in the profile picker
+  // Options shown in the profile picker.
+  // 'Default' = WER's own look: Manrope headings + Inter body (via google_fonts).
   static const List<String> fontOptions = [
     'Default',
     'Poppins',
-    'Inter',
     'Montserrat',
     'Roboto Mono',
     'Syne',
@@ -27,7 +27,9 @@ class WerFontProvider extends ChangeNotifier {
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
-    _current = prefs.getString(_key) ?? 'Default';
+    final saved = prefs.getString(_key) ?? 'Default';
+    // Old saved values (like 'Inter') fall back to Default
+    _current = fontOptions.contains(saved) ? saved : 'Default';
     notifyListeners();
   }
 
@@ -39,14 +41,30 @@ class WerFontProvider extends ChangeNotifier {
     await prefs.setString(_key, name);
   }
 
-  // Returns a TextTheme built from the selected Google Font.
-  // 'Default' maps to DM Sans (WER's baseline body font).
+  // WER default: Manrope for headings/titles, Inter for everything else
+  static TextTheme _werDefaultTheme() {
+    final base = GoogleFonts.interTextTheme();
+    TextStyle? h(TextStyle? s, FontWeight w) => s == null
+        ? null
+        : GoogleFonts.manrope(textStyle: s, fontWeight: w);
+    return base.copyWith(
+      displayLarge: h(base.displayLarge, FontWeight.w800),
+      displayMedium: h(base.displayMedium, FontWeight.w800),
+      displaySmall: h(base.displaySmall, FontWeight.w800),
+      headlineLarge: h(base.headlineLarge, FontWeight.w800),
+      headlineMedium: h(base.headlineMedium, FontWeight.w700),
+      headlineSmall: h(base.headlineSmall, FontWeight.w700),
+      titleLarge: h(base.titleLarge, FontWeight.w700),
+      titleMedium: h(base.titleMedium, FontWeight.w700),
+      titleSmall: h(base.titleSmall, FontWeight.w600),
+    );
+  }
+
+  // Returns a TextTheme for the selected font.
   TextTheme get textTheme {
     switch (_current) {
       case 'Poppins':
         return GoogleFonts.poppinsTextTheme();
-      case 'Inter':
-        return GoogleFonts.interTextTheme();
       case 'Montserrat':
         return GoogleFonts.montserratTextTheme();
       case 'Roboto Mono':
@@ -55,12 +73,13 @@ class WerFontProvider extends ChangeNotifier {
         return GoogleFonts.syneTextTheme();
       case 'Default':
       default:
-        return GoogleFonts.dmSansTextTheme();
+        return _werDefaultTheme();
     }
   }
 
   // Helper: returns a single TextStyle respecting the active font.
-  // Use this for any Text widget that should follow the user's font pick.
+  // In the default font, bold text (w700+) uses Manrope and
+  // everything lighter uses Inter.
   TextStyle style({
     double fontSize = 14,
     FontWeight fontWeight = FontWeight.normal,
@@ -71,13 +90,6 @@ class WerFontProvider extends ChangeNotifier {
     switch (_current) {
       case 'Poppins':
         return GoogleFonts.poppins(
-            fontSize: fontSize,
-            fontWeight: fontWeight,
-            color: color,
-            letterSpacing: letterSpacing,
-            height: height);
-      case 'Inter':
-        return GoogleFonts.inter(
             fontSize: fontSize,
             fontWeight: fontWeight,
             color: color,
@@ -106,12 +118,20 @@ class WerFontProvider extends ChangeNotifier {
             height: height);
       case 'Default':
       default:
-        return GoogleFonts.dmSans(
-            fontSize: fontSize,
-            fontWeight: fontWeight,
-            color: color,
-            letterSpacing: letterSpacing,
-            height: height);
+        final isHeading = fontWeight.value >= FontWeight.w700.value;
+        return isHeading
+            ? GoogleFonts.manrope(
+                fontSize: fontSize,
+                fontWeight: fontWeight,
+                color: color,
+                letterSpacing: letterSpacing,
+                height: height)
+            : GoogleFonts.inter(
+                fontSize: fontSize,
+                fontWeight: fontWeight,
+                color: color,
+                letterSpacing: letterSpacing,
+                height: height);
     }
   }
 }

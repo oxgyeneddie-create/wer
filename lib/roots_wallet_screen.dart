@@ -164,7 +164,7 @@ class _RootsWalletScreenState extends State<RootsWalletScreen>
                   ),
                   const SizedBox(width: 14),
                   Text('🪙 Roots Wallet',
-                      style: GoogleFonts.syne(
+                      style: GoogleFonts.manrope(
                           fontSize: 20,
                           fontWeight: FontWeight.w800,
                           color: WerColors.gold)),
@@ -317,7 +317,7 @@ class _BalanceCard extends StatelessWidget {
                     const Text('🪙', style: TextStyle(fontSize: 32)),
                     const SizedBox(width: 8),
                     Text('$balance',
-                        style: GoogleFonts.syne(
+                        style: GoogleFonts.manrope(
                             fontSize: 52,
                             fontWeight: FontWeight.w800,
                             color: WerColors.gold)),
@@ -1288,7 +1288,7 @@ class _SendRootsSheetState extends State<_SendRootsSheet> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text('Send Roots',
-                    style: GoogleFonts.syne(
+                    style: GoogleFonts.manrope(
                         fontWeight: FontWeight.w700,
                         fontSize: 18,
                         color: WerColors.gold)),

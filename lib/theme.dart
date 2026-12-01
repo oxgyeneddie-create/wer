@@ -4,22 +4,50 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:ui';
 
 // ─── COLORS ───────────────────────────────────────────────────
+// WER palette: charcoal background, vintage beige secondary,
+// muted red for small highlights, warm white for buttons.
 class WerColors {
-  static const gold        = Color(0xFFD4A017);
-  static const goldLight   = Color(0xFFF0C84A);
-  static const goldGlow    = Color(0x55D4A017);
-  static const purple      = Color(0xFF8B2FC9);
-  static const blue        = Color(0xFF3B82F6);
-  static const green       = Color(0xFF22C55E);
+  // Charcoal surfaces
+  static const charcoal       = Color(0xFF1C1C1E); // main background
+  static const charcoalRaised = Color(0xFF262628); // sheets, panels
+  static const charcoalCard   = Color(0xFF2E2E31); // cards, deeper panels
 
-  // Dark theme
-  static const darkBg1     = Color(0xFF060408);
-  static const darkBg2     = Color(0xFF0E0812);
-  static const darkBg3     = Color(0xFF160F1E);
-  static const darkText    = Color(0xFFF5F0FF);
-  static const darkTextSub = Color(0x8CF5F0FF);
+  // Vintage beige (secondary)
+  static const beige      = Color(0xFFD9C9A8);
+  static const beigeLight = Color(0xFFEADFC6);
+  static const beigeDim   = Color(0xFF8C8068);
+  static const beigeGlow  = Color(0x33D9C9A8);
 
-  // Light theme
+  // Muted red (small highlights only: active nav, progress, unread dots)
+  static const red     = Color(0xFFB05252);
+  static const redGlow = Color(0x55B05252);
+  static const redDeep = Color(0xFF6B3A3A);
+
+  // Warm white (buttons)
+  static const warmWhite    = Color(0xFFF4EFE6);
+  static const warmWhiteDim = Color(0xFFE2DAC9);
+  static const warmGlow     = Color(0x33F4EFE6);
+
+  // Status
+  static const green = Color(0xFF6FA37F); // muted green for "Free"
+
+  // ── Legacy names ────────────────────────────────────────────
+  // Other screens still use these names, so they now point at the
+  // new palette. Every old "gold" is now beige, every old "purple"
+  // is now deep muted red. Rename them screen by screen later.
+  static const gold      = beige;
+  static const goldLight = beigeLight;
+  static const goldGlow  = beigeGlow;
+  static const purple    = redDeep;
+  static const blue      = Color(0xFF7C8A9A);
+
+  static const darkBg1     = charcoal;
+  static const darkBg2     = charcoalRaised;
+  static const darkBg3     = charcoalCard;
+  static const darkText    = warmWhite;
+  static const darkTextSub = Color(0x99F4EFE6);
+
+  // Old light theme (no longer used, kept so old references compile)
   static const lightBg1    = Color(0xFFF8F4FF);
   static const lightBg2    = Color(0xFFEDE6FA);
   static const lightBg3    = Color(0xFFE2D8F5);
@@ -28,21 +56,20 @@ class WerColors {
 }
 
 // ─── THEME NOTIFIER (global) ──────────────────────────────────
+// WER now has one theme (charcoal). The notifier stays so older
+// code keeps compiling; it is always dark.
 final ValueNotifier<ThemeMode> themeNotifier =
     ValueNotifier(ThemeMode.dark);
 
 // ─── SAVE THEME ───────────────────────────────────────────────
 Future<void> saveTheme(ThemeMode mode) async {
   final prefs = await SharedPreferences.getInstance();
-  await prefs.setString(
-      'theme', mode == ThemeMode.dark ? 'dark' : 'light');
+  await prefs.setString('theme', 'dark');
 }
 
 // ─── LOAD THEME ───────────────────────────────────────────────
 Future<ThemeMode> loadTheme() async {
-  final prefs = await SharedPreferences.getInstance();
-  final saved = prefs.getString('theme');
-  return saved == 'light' ? ThemeMode.light : ThemeMode.dark;
+  return ThemeMode.dark;
 }
 
 // ─── GLASS DECORATION ─────────────────────────────────────────
@@ -79,18 +106,21 @@ BoxDecoration glassDecoration({
   );
 }
 
-// ─── GOLD BUTTON DECORATION ───────────────────────────────────
+// ─── BUTTON DECORATION (warm white) ───────────────────────────
+// Name kept as goldButtonDecoration so every screen that already
+// calls it gets the new warm-white button. Use black / charcoal
+// text and icons on top of it.
 BoxDecoration goldButtonDecoration({double radius = 30}) =>
     BoxDecoration(
       gradient: const LinearGradient(
-        colors: [WerColors.goldLight, WerColors.gold],
+        colors: [WerColors.warmWhite, WerColors.warmWhiteDim],
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
       ),
       borderRadius: BorderRadius.circular(radius),
       boxShadow: [
         BoxShadow(
-          color: WerColors.goldGlow,
+          color: WerColors.warmGlow,
           blurRadius: 20,
           offset: const Offset(0, 6),
         ),
@@ -146,90 +176,26 @@ class GlassCard extends StatelessWidget {
 }
 
 // ─── AMBIENT BLOBS ────────────────────────────────────────────
-class AmbientBlobs extends StatefulWidget {
+// Removed: WER backgrounds are plain charcoal. Kept as an empty
+// widget so screens that still use AmbientBlobs() keep compiling.
+class AmbientBlobs extends StatelessWidget {
   const AmbientBlobs({super.key});
 
   @override
-  State<AmbientBlobs> createState() => _AmbientBlobsState();
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
-class _AmbientBlobsState extends State<AmbientBlobs>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _ctrl;
-  late Animation<double> _anim;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 8),
-    )..repeat(reverse: true);
-    _anim = Tween<double>(begin: 1.0, end: 1.2).animate(
-      CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut),
-    );
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _anim,
-      builder: (_, __) => Stack(
-        children: [
-          Positioned(
-            top: -80, left: -80,
-            child: Transform.scale(
-              scale: _anim.value,
-              child: _blob(300, WerColors.gold.withOpacity(0.13)),
-            ),
-          ),
-          Positioned(
-            bottom: 120, right: -60,
-            child: Transform.scale(
-              scale: 2.2 - _anim.value,
-              child: _blob(260, WerColors.purple.withOpacity(0.10)),
-            ),
-          ),
-          Positioned(
-            top: 280, left: 80,
-            child: Transform.scale(
-              scale: _anim.value * 0.9,
-              child: _blob(200, WerColors.blue.withOpacity(0.07)),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _blob(double size, Color color) => Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: RadialGradient(
-            colors: [color, Colors.transparent],
-            stops: const [0.0, 0.7],
-          ),
-        ),
-      );
-}
-
-// ─── DARK THEME ───────────────────────────────────────────────
+// ─── WER THEME (the only one) ─────────────────────────────────
 ThemeData werDarkTheme() => ThemeData(
       brightness: Brightness.dark,
-      scaffoldBackgroundColor: WerColors.darkBg1,
-      primaryColor: WerColors.gold,
+      scaffoldBackgroundColor: WerColors.charcoal,
+      primaryColor: WerColors.warmWhite,
       colorScheme: const ColorScheme.dark(
-        primary: WerColors.gold,
-        secondary: WerColors.purple,
-        surface: WerColors.darkBg2,
+        primary: WerColors.warmWhite,
+        onPrimary: WerColors.charcoal,
+        secondary: WerColors.beige,
+        tertiary: WerColors.red,
+        surface: WerColors.charcoalRaised,
       ),
       textTheme: GoogleFonts.dmSansTextTheme(
         ThemeData.dark().textTheme.apply(
@@ -240,6 +206,18 @@ ThemeData werDarkTheme() => ThemeData(
       appBarTheme: const AppBarTheme(
         backgroundColor: Colors.transparent,
         elevation: 0,
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: WerColors.warmWhite,
+          foregroundColor: WerColors.charcoal,
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: WerColors.warmWhite,
+          foregroundColor: WerColors.charcoal,
+        ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
@@ -256,53 +234,14 @@ ThemeData werDarkTheme() => ThemeData(
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: WerColors.gold),
+          borderSide: const BorderSide(color: WerColors.beige),
         ),
         hintStyle:
             TextStyle(color: WerColors.darkText.withOpacity(0.4)),
-        labelStyle: const TextStyle(color: WerColors.gold),
+        labelStyle: const TextStyle(color: WerColors.beige),
       ),
     );
 
-// ─── LIGHT THEME ──────────────────────────────────────────────
-ThemeData werLightTheme() => ThemeData(
-      brightness: Brightness.light,
-      scaffoldBackgroundColor: WerColors.lightBg1,
-      primaryColor: WerColors.gold,
-      colorScheme: const ColorScheme.light(
-        primary: WerColors.gold,
-        secondary: WerColors.purple,
-        surface: WerColors.lightBg2,
-      ),
-      textTheme: GoogleFonts.dmSansTextTheme(
-        ThemeData.light().textTheme.apply(
-              bodyColor: WerColors.lightText,
-              displayColor: WerColors.lightText,
-            ),
-      ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: Colors.white.withOpacity(0.6),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide:
-              BorderSide(color: Colors.black.withOpacity(0.08)),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide:
-              BorderSide(color: Colors.black.withOpacity(0.08)),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: WerColors.gold),
-        ),
-        hintStyle: TextStyle(
-            color: WerColors.lightText.withOpacity(0.4)),
-        labelStyle: const TextStyle(color: WerColors.gold),
-      ),
-    );
+// Old light theme now just returns the WER theme, so any leftover
+// reference still compiles and still looks right.
+ThemeData werLightTheme() => werDarkTheme();

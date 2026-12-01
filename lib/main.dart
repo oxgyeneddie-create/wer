@@ -98,6 +98,7 @@ void main() async {
   // audioHandler lives in globals.dart — assign here
   audioHandler = await initAudioService();
 
+  // WER has a single theme now (charcoal), always dark
   final savedTheme = await loadTheme();
   themeNotifier.value = savedTheme;
 
@@ -189,7 +190,8 @@ class WerAppRoot extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-// APP — reads providers, rebuilds MaterialApp on font/accent change
+// APP — one theme only: charcoal / vintage beige / muted red,
+// warm-white buttons. Rebuilds on font/accent change.
 // ─────────────────────────────────────────────────────────────
 class WerApp extends StatelessWidget {
   const WerApp({super.key});
@@ -199,48 +201,40 @@ class WerApp extends StatelessWidget {
     final fontProvider = context.watch<WerFontProvider>();
     final accentProvider = context.watch<WerAccentProvider>();
 
-    return ValueListenableBuilder<ThemeMode>(
-      valueListenable: themeNotifier,
-      builder: (_, mode, __) {
-        final lightTheme = accentProvider
-            .buildTheme(
-              mode: ThemeMode.light,
-              textTheme: fontProvider.textTheme.apply(
-                  bodyColor: Colors.black87, displayColor: Colors.black87),
-            )
-            .copyWith(
-              scaffoldBackgroundColor: WerColors.lightBg1,
-              appBarTheme: AppBarTheme(
-                backgroundColor: WerColors.lightBg1,
-                foregroundColor: Colors.black87,
-                elevation: 0,
-              ),
-            );
-
-        final darkTheme = accentProvider
-            .buildTheme(
-              mode: ThemeMode.dark,
-              textTheme: fontProvider.textTheme
-                  .apply(bodyColor: Colors.white, displayColor: Colors.white),
-            )
-            .copyWith(
-              scaffoldBackgroundColor: WerColors.darkBg1,
-              appBarTheme: AppBarTheme(
-                backgroundColor: WerColors.darkBg1,
-                foregroundColor: Colors.white,
-                elevation: 0,
-              ),
-            );
-
-        return MaterialApp(
-          title: 'WER',
-          debugShowCheckedModeBanner: false,
-          theme: lightTheme,
-          darkTheme: darkTheme,
-          themeMode: mode,
-          home: const AppRouter(),
+    final werTheme = accentProvider
+        .buildTheme(
+          mode: ThemeMode.dark,
+          textTheme: fontProvider.textTheme.apply(
+              bodyColor: WerColors.darkText, displayColor: WerColors.darkText),
+        )
+        .copyWith(
+          scaffoldBackgroundColor: WerColors.charcoal,
+          appBarTheme: const AppBarTheme(
+            backgroundColor: WerColors.charcoal,
+            foregroundColor: WerColors.darkText,
+            elevation: 0,
+          ),
+          elevatedButtonTheme: ElevatedButtonThemeData(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: WerColors.warmWhite,
+              foregroundColor: WerColors.charcoal,
+            ),
+          ),
+          filledButtonTheme: FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+              backgroundColor: WerColors.warmWhite,
+              foregroundColor: WerColors.charcoal,
+            ),
+          ),
         );
-      },
+
+    return MaterialApp(
+      title: 'WER',
+      debugShowCheckedModeBanner: false,
+      theme: werTheme,
+      darkTheme: werTheme,
+      themeMode: ThemeMode.dark,
+      home: const AppRouter(),
     );
   }
 }

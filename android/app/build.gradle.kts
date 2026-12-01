@@ -8,6 +8,7 @@ plugins {
 android {
     namespace = "com.example.wer"
     compileSdk = 36
+     ndkVersion = "28.2.13676358"  // add this
     buildDir = file("../../build/app")
 
     defaultConfig {
