@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -6,15 +7,14 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
-import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+import 'package:just_audio/just_audio.dart' show AudioPlayer, ProcessingState;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'theme.dart';
-import 'supabase_service.dart';
+import 'globals.dart' show audioHandler;
 import 'library_service.dart';
 import 'release_service.dart';
 import 'draft_service.dart';
+import 'upload_manager.dart';
 
 // One song inside an upload (a single has one, an album/EP has many)
 class _Track {
@@ -27,12 +27,27 @@ class _Track {
   void dispose() => title.dispose();
 }
 
-String _cleanName(String n) => n.replaceAll(
-    RegExp(r'\.(mp3|m4a|wav|flac|ogg|aac)$', caseSensitive: false), '');
+// "02 Alina Buti (Beat).mp3" -> "Alina Buti (Beat)"
+String _cleanTitle(String fileName) {
+  var n = fileName.replaceAll(
+      RegExp(r'\.(mp3|m4a|wav|flac|ogg|aac)$', caseSensitive: false), '');
+  final stripped =
+      n.replaceFirst(RegExp(r'^\s*\d{1,3}(\s*[-_.)\]]+\s*|\s+)'), '');
+  if (stripped.trim().isNotEmpty) n = stripped;
+  return n.replaceAll('_', ' ').trim();
+}
+
+// "02 Alina Buti.mp3" -> 2 (null when the file name has no number first)
+int? _leadingNumber(String fileName) {
+  final m = RegExp(r'^\s*(\d{1,3})(?=\s|[-_.)\]])').firstMatch(fileName);
+  return m == null ? null : int.tryParse(m.group(1)!);
+}
 
 // ─────────────────────────────────────────────────────────────
 // UPLOAD WIZARD
 // 1 Type · 2 Files · 3 Tags · 4 Details · 5 Review & publish
+// The upload itself runs in UploadManager, so this screen closes
+// right away and you land back in My Catalog.
 // ─────────────────────────────────────────────────────────────
 class UploadWizardScreen extends StatefulWidget {
   final Map<String, dynamic> library; // the user's registered library
@@ -81,6 +96,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
 
   List<Map<String, dynamic>> _roster = []; // label: accepted artists
   Map<String, dynamic>? _forArtist; // label: who the upload is for
+  String? _pendingForArtistId; // from a draft, matched once the roster loads
   String? _myLabelId; // artist: the label that signed them
 
   // ── Step 2: files ────────────────────────────────────────
@@ -91,6 +107,11 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
   final _featSearch = TextEditingController();
   List<Map<String, dynamic>> _featResults = [];
   bool _searching = false;
+
+  // ── Preview player (listen before you upload) ────────────
+  final AudioPlayer _preview = AudioPlayer();
+  StreamSubscription? _previewSub;
+  _Track? _previewTrack;
 
   // ── Step 3: tags ─────────────────────────────────────────
   String _genre = 'Afrobeats';
@@ -108,14 +129,6 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
 
   // ── Step 5: review ───────────────────────────────────────
   bool _termsAccepted = false;
-
-  // ── Upload ───────────────────────────────────────────────
-  bool _uploading = false;
-  double _progress = 0;
-  String _status = '';
-  String? _coverUrl;
-  String? _releaseId;
-  final Set<int> _doneTracks = {};
 
   static const _genres = [
     'Afrobeats', 'Bongo Flava', 'Dancehall', 'Gospel', 'Hip Hop',
@@ -138,6 +151,8 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
   // The emoji is only for display; the saved value is the name
   String _plain(String s) => s.substring(s.indexOf(' ') + 1);
 
+  static const _blue = Color(0xFF5AA9FF);
+
   @override
   void initState() {
     super.initState();
@@ -146,6 +161,14 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
         DateTime.now().millisecondsSinceEpoch.toString();
     if (d != null) _restoreDraft(d);
     _page = PageController(initialPage: _step);
+    _previewSub = _preview.playerStateStream.listen((s) {
+      // When a preview reaches the end, rewind it so Play starts again
+      if (s.processingState == ProcessingState.completed && s.playing) {
+        _preview.pause();
+        _preview.seek(Duration.zero);
+      }
+      if (mounted) setState(() {});
+    });
     _loadContext();
   }
 
@@ -153,8 +176,18 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
     if (_isLabel) {
       final rows = await LibraryService.getLabelArtists(_libId);
       if (!mounted) return;
-      setState(() =>
-          _roster = rows.where((r) => r['status'] == 'accepted').toList());
+      setState(() {
+        _roster = rows.where((r) => r['status'] == 'accepted').toList();
+        final fa = _pendingForArtistId;
+        if (fa != null) {
+          for (final r in _roster) {
+            if (r['id'].toString() == fa) {
+              _forArtist = r;
+              break;
+            }
+          }
+        }
+      });
     } else {
       final label = await LibraryService.getMyLabel(_libId);
       if (!mounted) return;
@@ -164,6 +197,8 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
 
   @override
   void dispose() {
+    _previewSub?.cancel();
+    _preview.dispose();
     _page.dispose();
     _releaseTitle.dispose();
     _featSearch.dispose();
@@ -186,6 +221,37 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
   String? get _songLabelId => _isLabel ? _libId : _myLabelId;
 
   // ═════════════════════════════════════════════════════════
+  // PREVIEW PLAYER
+  // ═════════════════════════════════════════════════════════
+  void _stopPreview() {
+    _previewTrack = null;
+    _preview.stop();
+  }
+
+  Future<void> _togglePreview(_Track t) async {
+    try {
+      if (_previewTrack == t) {
+        if (_preview.playing) {
+          await _preview.pause();
+        } else {
+          _preview.play();
+        }
+        return;
+      }
+      // Pause the main WER player so two songs don't play together
+      try {
+        audioHandler.pause();
+      } catch (_) {}
+      await _preview.setFilePath(t.audio.path);
+      _previewTrack = t;
+      if (mounted) setState(() {});
+      _preview.play();
+    } catch (e) {
+      _snack('Could not play this file.');
+    }
+  }
+
+  // ═════════════════════════════════════════════════════════
   // DRAFTS
   // ═════════════════════════════════════════════════════════
   void _restoreDraft(Map<String, dynamic> d) {
@@ -200,6 +266,11 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
     _lyrics.text = (d['lyrics'] ?? '') as String;
     _studio.text = (d['studio'] ?? '') as String;
     _credits.text = (d['credits_text'] ?? '') as String;
+    _pendingForArtistId = d['for_artist_id']?.toString();
+
+    for (final raw in (d['featured'] as List?) ?? const []) {
+      _featured.add(Map<String, dynamic>.from(raw as Map));
+    }
 
     final producers = List<String>.from(d['producers'] ?? const []);
     if (producers.isNotEmpty) {
@@ -275,8 +346,6 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
     final coverPath = _cover == null
         ? null
         : await DraftService.copyFile(user.uid, _draftId, _cover!, 'cover');
-    List<String> clean(List<TextEditingController> l) =>
-        l.map((c) => c.text.trim()).where((t) => t.isNotEmpty).toList();
     await DraftService.save(user.uid, {
       'id': _draftId,
       'type': _type,
@@ -292,8 +361,10 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
       'lyrics': _lyrics.text.trim(),
       'studio': _studio.text.trim(),
       'credits_text': _credits.text.trim(),
-      'producers': clean(_producers),
-      'song_writers': clean(_writers),
+      'producers': _clean(_producers),
+      'song_writers': _clean(_writers),
+      'for_artist_id': _forArtist?['id']?.toString(),
+      'featured': _featured,
       'tracks': tracks,
       'cover_path': coverPath,
       'step': math.min(_step, 3),
@@ -301,10 +372,6 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
   }
 
   Future<void> _handleClose() async {
-    if (_uploading) {
-      _snack('Please wait, your upload is in progress...');
-      return;
-    }
     if (!_hasProgress) {
       Navigator.pop(context);
       return;
@@ -352,7 +419,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
         if (!mounted) return;
         Navigator.pop(context);
         messenger.showSnackBar(SnackBar(
-          content: const Text('Saved to Drafts 📝'),
+          content: const Text('Saved to Drafts'),
           backgroundColor: WerColors.darkBg2,
           behavior: SnackBarBehavior.floating,
           shape:
@@ -371,7 +438,9 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
   // ═════════════════════════════════════════════════════════
   void _snack(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg),
+      content: Text(msg,
+          style: const TextStyle(
+              color: Color(0xFFFF0000), fontWeight: FontWeight.w600)),
       backgroundColor: WerColors.darkBg2,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -379,6 +448,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
   }
 
   void _go(int to) {
+    _stopPreview();
     setState(() => _step = to);
     _page.animateToPage(to,
         duration: const Duration(milliseconds: 300), curve: Curves.easeInOut);
@@ -397,7 +467,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
         _snack('Please accept the Terms & Conditions to upload.');
         return;
       }
-      _upload();
+      _startUpload();
       return;
     }
     _go(_step + 1);
@@ -436,6 +506,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
     setState(() {
       _type = type;
       if (wasRelease != _isRelease) {
+        _stopPreview();
         for (final t in _tracks) t.dispose();
         _tracks.clear();
       }
@@ -453,18 +524,38 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
     final res = await FilePicker.platform
         .pickFiles(type: FileType.audio, allowMultiple: _isRelease);
     if (res == null) return;
+    _stopPreview();
+
+    final batch = <_Track>[];
+    for (final f in res.files) {
+      if (f.path == null) continue;
+      batch.add(_Track(
+          audio: File(f.path!),
+          fileName: f.name,
+          initialTitle: _cleanTitle(f.name)));
+    }
+
+    // Album / EP: put the new songs in order by the number at the start of
+    // the file name (01, 02, 03...). You can still drag to reorder.
+    if (_isRelease) {
+      final indexed = batch.asMap().entries.toList();
+      indexed.sort((a, b) {
+        final na = _leadingNumber(a.value.fileName) ?? 9999;
+        final nb = _leadingNumber(b.value.fileName) ?? 9999;
+        final c = na.compareTo(nb);
+        return c != 0 ? c : a.key.compareTo(b.key);
+      });
+      batch
+        ..clear()
+        ..addAll(indexed.map((e) => e.value));
+    }
+
     setState(() {
       if (!_isRelease) {
         for (final t in _tracks) t.dispose();
         _tracks.clear();
       }
-      for (final f in res.files) {
-        if (f.path == null) continue;
-        _tracks.add(_Track(
-            audio: File(f.path!),
-            fileName: f.name,
-            initialTitle: _cleanName(f.name)));
-      }
+      _tracks.addAll(batch);
     });
   }
 
@@ -522,193 +613,64 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
   }
 
   // ═════════════════════════════════════════════════════════
-  // UPLOAD
+  // UPLOAD: hand everything to UploadManager, then close
   // ═════════════════════════════════════════════════════════
-  Future<(File, int, int)> _prepareAudio(File input) async {
-    final origKB = (input.lengthSync() / 1024).round();
-    try {
-      final tmp = await getTemporaryDirectory();
-      final out =
-          '${tmp.path}/wer_${DateTime.now().millisecondsSinceEpoch}.m4a';
-      final session = await FFmpegKit.execute(
-          '-i "${input.path}" -c:a aac -b:a 128k -map_metadata -1 -vn "$out" -y');
-      final rc = await session.getReturnCode();
-      if (ReturnCode.isSuccess(rc)) {
-        final f = File(out);
-        return (f, origKB, (f.lengthSync() / 1024).round());
-      }
-    } catch (_) {}
-    return (input, origKB, 0);
-  }
-
-  String _mime(String ext) => switch (ext) {
-        'mp3' => 'audio/mpeg',
-        'wav' => 'audio/wav',
-        'ogg' => 'audio/ogg',
-        'flac' => 'audio/flac',
-        'm4a' || 'mp4' || 'aac' => 'audio/mp4',
-        _ => 'application/octet-stream',
-      };
-
   List<String> _clean(List<TextEditingController> l) =>
       l.map((c) => c.text.trim()).where((t) => t.isNotEmpty).toList();
 
-  Future<void> _upload() async {
+  void _startUpload() {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       _snack('Please login to upload music.');
       return;
     }
-    setState(() {
-      _uploading = true;
-      _progress = 0;
-      _status = 'Preparing...';
-      _step = 5;
-    });
-    _page.jumpToPage(5);
-
-    try {
-      final n = _tracks.length;
-      final ts = DateTime.now().millisecondsSinceEpoch;
-
-      // Cover (single cover, or album/EP cover)
-      if (_coverUrl == null && _cover != null) {
-        setState(() => _status = 'Uploading cover...');
-        _coverUrl = await R2Service.upload(
-          file: _cover!,
-          folder: 'covers',
-          fileName: '${user.uid}_${ts}_cover.jpg',
-          contentType: 'image/jpeg',
-        );
-        if (_coverUrl == null) throw Exception('Cover upload failed.');
-      }
-
-      // Album / EP row
-      if (_isRelease && _releaseId == null) {
-        _releaseId = await ReleaseService.createRelease(
-          uid: user.uid,
-          releaseType: _type.toLowerCase(),
-          title: _releaseTitle.text.trim(),
-          libraryId: _songLibraryId,
-          labelLibraryId: _songLabelId,
-          coverUrl: _coverUrl,
-        );
-      }
-
-      final collabNames = _featured
-          .map((a) => (a['stage_name'] ?? '') as String)
-          .where((s) => s.isNotEmpty)
-          .join(', ');
-      final collabIds = _isCollab
-          ? _featured.map((a) => a['id'].toString()).toList()
-          : <String>[];
-
-      for (var i = 0; i < n; i++) {
-        if (_doneTracks.contains(i)) continue;
-        final t = _tracks[i];
-        final label = n == 1 ? '' : 'Song ${i + 1} of $n: ';
-        void setProgress(double within, String msg) {
-          if (!mounted) return;
-          setState(() {
-            _progress = (i + within) / n * 0.97;
-            _status = '$label$msg';
-          });
-        }
-
-        setProgress(0.05, 'preparing audio...');
-        final prep = await _prepareAudio(t.audio);
-
-        setProgress(0.3, 'uploading audio...');
-        final ext = prep.$1.path.split('.').last.toLowerCase();
-        final audioUrl = await R2Service.upload(
-          file: prep.$1,
-          folder: 'songs',
-          fileName: '${user.uid}_${ts}_${i}_audio.${ext.isEmpty ? 'm4a' : ext}',
-          contentType: _mime(ext),
-        );
-        if (audioUrl == null) {
-          throw Exception('Audio upload failed. Check your connection.');
-        }
-
-        String? imageUrl = _coverUrl;
-        if (t.image != null) {
-          setProgress(0.7, 'uploading image...');
-          imageUrl = await R2Service.upload(
-            file: t.image!,
-            folder: 'covers',
-            fileName: '${user.uid}_${ts}_${i}_cover.jpg',
-            contentType: 'image/jpeg',
-          );
-        }
-
-        setProgress(0.85, 'saving...');
-        final row = await SongService.uploadSong(
-          audioFile: prep.$1,
-          title: t.title.text.trim(),
-          artist: _artistName,
-          contentType: 'Music',
-          genre: _genre,
-          releaseType: _type,
-          isFree: true,
-          price: 0,
-          description: _description.text.trim(),
-          lyrics: _isRelease ? null : _lyrics.text.trim(),
-          moods: _moods,
-          categories: _categories.isEmpty ? ['Default'] : _categories,
-          regions: _regions,
-          producers: _clean(_producers),
-          songWriters: _clean(_writers),
-          studioName:
-              _studio.text.trim().isEmpty ? null : _studio.text.trim(),
-          collaborators: collabNames.isEmpty ? null : collabNames,
-          libraryId: _songLibraryId,
-          labelLibraryId: _songLabelId,
-          originalSizeKB: prep.$2,
-          compressedSizeKB: prep.$3,
-          preUploadedAudioUrl: audioUrl,
-          preUploadedCoverUrl: imageUrl,
-        );
-        if (row == null) throw Exception('Could not save the song.');
-
-        await ReleaseService.finishSong(
-          songId: row['id'],
-          releaseId: _releaseId,
-          trackNumber: _isRelease ? i + 1 : null,
-          credits: _credits.text,
-          collaboratorLibraryIds: collabIds,
-        );
-        _doneTracks.add(i);
-      }
-
-      if (widget.draft != null) {
-        await DraftService.delete(user.uid, _draftId);
-      }
-      if (!mounted) return;
-      setState(() {
-        _progress = 1.0;
-        _status = 'Upload complete! 🎉';
-      });
-      await Future.delayed(const Duration(seconds: 2));
-      if (!mounted) return;
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: const Text('🎵 Uploaded to WER successfully!'),
-        backgroundColor: WerColors.darkBg2,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ));
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _uploading = false;
-        _step = 4;
-      });
-      if (_page.hasClients) _page.jumpToPage(4);
-      final done = _doneTracks.length;
-      _snack(done > 0
-          ? '$done of ${_tracks.length} songs already uploaded. Tap Upload to finish the rest. ($e)'
-          : 'Upload failed: $e');
+    if (UploadManager.instance.busy) {
+      _snack('Another upload is still running. Please wait for it to finish.');
+      return;
     }
+    _stopPreview();
+
+    final collabNames = _featured
+        .map((a) => (a['stage_name'] ?? '') as String)
+        .where((s) => s.isNotEmpty)
+        .join(', ');
+    final collabIds = _isCollab
+        ? _featured.map((a) => a['id'].toString()).toList()
+        : <String>[];
+
+    final job = UploadJob(
+      draftId: widget.draft != null ? _draftId : null,
+      type: _type,
+      releaseTitle: _releaseTitle.text.trim(),
+      artistName: _artistName,
+      libraryId: _songLibraryId,
+      labelLibraryId: _songLabelId,
+      genre: _genre,
+      moods: List<String>.from(_moods),
+      categories: List<String>.from(_categories),
+      regions: List<String>.from(_regions),
+      producers: _clean(_producers),
+      songWriters: _clean(_writers),
+      description: _description.text.trim(),
+      lyrics: _lyrics.text.trim(),
+      studioName: _studio.text.trim(),
+      credits: _credits.text,
+      collaboratorNames: collabNames,
+      collaboratorIds: collabIds,
+      cover: _cover,
+      tracks: _tracks
+          .map((t) => UploadTrack(
+              audio: t.audio,
+              title: t.title.text.trim(),
+              image: t.image))
+          .toList(),
+    );
+
+    // Grab the app-wide overlay BEFORE closing, so the WER badge and the
+    // message keep showing after this screen is gone.
+    final overlay = Navigator.of(context, rootNavigator: true).overlay;
+    UploadManager.instance.start(job, overlay);
+    Navigator.pop(context);
   }
 
   // ═════════════════════════════════════════════════════════
@@ -741,7 +703,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
           centerTitle: true,
         ),
         body: Column(children: [
-          if (!_uploading) _indicator(isDark, sub),
+          _indicator(isDark, sub),
           Expanded(
               child: PageView(
             controller: _page,
@@ -752,10 +714,9 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
               _stepTags(isDark, text, sub),
               _stepDetails(isDark, text, sub),
               _stepReview(isDark, text, sub),
-              _uploadingView(isDark, text, sub),
             ],
           )),
-          if (!_uploading) _navButtons(isDark),
+          _navButtons(isDark),
         ]),
       ),
     );
@@ -865,7 +826,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
                     : goldButtonDecoration(radius: 30),
                 child: Center(
                     child: Text(
-                  _step == 4 ? '🎵 Upload Now' : 'Next →',
+                  _step == 4 ? 'Upload now' : 'Next →',
                   style: TextStyle(
                       color: lastLocked ? Colors.grey : Colors.black,
                       fontWeight: FontWeight.bold,
@@ -880,7 +841,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
   // ═════════════════════════════════════════════════════════
   // STEP 1 — TYPE
   // ═════════════════════════════════════════════════════════
-   Widget _stepType(bool isDark, Color text, Color sub) {
+  Widget _stepType(bool isDark, Color text, Color sub) {
     final divider = isDark ? Colors.white12 : Colors.black12;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
@@ -963,26 +924,35 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
                 : 'Add the audio and the cover',
             sub),
         const SizedBox(height: 16),
-        _rightsNotice(sub),
+        _rightsNotice(),
         const SizedBox(height: 20),
 
-        if (_isRelease) ...[
-          _label('$_type title *', text),
-          const SizedBox(height: 8),
-          _field(_releaseTitle, 'e.g. Kampala Nights', Icons.album_outlined,
-              isDark,
-              maxLength: 60),
-          const SizedBox(height: 20),
-        ],
-
-        _label(_isRelease ? '🖼️ $_type cover' : '🖼️ Cover image', text),
-        const SizedBox(height: 8),
-        Center(
-          child: SizedBox(
-            width: 220,
-            child: _coverBox(isDark, sub),
+        // Small cover square, with the title (album/EP) beside it
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 104, child: _coverBox(isDark, sub)),
+          const SizedBox(width: 14),
+          Expanded(
+            child: _isRelease
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                        _label('$_type title *', text),
+                        const SizedBox(height: 8),
+                        _field(_releaseTitle, 'e.g. Kampala Nights',
+                            Icons.album_outlined, isDark,
+                            maxLength: 60),
+                      ])
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                        _label('Cover image', text),
+                        const SizedBox(height: 4),
+                        Text('Square crop. Tap the box to add or change it.',
+                            style: TextStyle(
+                                color: sub, fontSize: 11, height: 1.4)),
+                      ]),
           ),
-        ),
+        ]),
         const SizedBox(height: 24),
 
         if (!_isRelease) ...[
@@ -990,6 +960,10 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
           const SizedBox(height: 8),
           _audioBox(isDark, sub),
           if (_tracks.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Align(
+                alignment: Alignment.centerLeft,
+                child: _previewButton(_tracks.first)),
             const SizedBox(height: 16),
             _label('Title *', text),
             const SizedBox(height: 8),
@@ -1019,7 +993,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
           ]),
           const SizedBox(height: 4),
           Text(
-              'Select several files at once. Drag to reorder. Each song can have its own image; without one it uses the $_type cover.',
+              'Select several files at once. Drag to reorder. Tap play to listen. Each song can have its own image; without one it uses the $_type cover.',
               style: TextStyle(color: sub, fontSize: 11, height: 1.4)),
           const SizedBox(height: 10),
           if (_tracks.isEmpty)
@@ -1136,6 +1110,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
 
   Widget _trackTile(int i, bool isDark, Color text, Color sub) {
     final t = _tracks[i];
+    final playing = _previewTrack == t && _preview.playing;
     return Container(
       key: ObjectKey(t),
       margin: const EdgeInsets.only(bottom: 8),
@@ -1186,12 +1161,48 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
           ),
         ),
         IconButton(
+          visualDensity: VisualDensity.compact,
+          icon: Icon(
+              playing
+                  ? Icons.pause_circle_filled_rounded
+                  : Icons.play_circle_fill_rounded,
+              color: WerColors.gold,
+              size: 30),
+          onPressed: () => _togglePreview(t),
+        ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
           icon: const Icon(Icons.close, color: Colors.redAccent, size: 18),
           onPressed: () => setState(() {
+            if (_previewTrack == t) _stopPreview();
             _tracks.removeAt(i).dispose();
           }),
         ),
       ]),
+    );
+  }
+
+  Widget _previewButton(_Track t) {
+    final playing = _previewTrack == t && _preview.playing;
+    return GestureDetector(
+      onTap: () => _togglePreview(t),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+            color: WerColors.gold.withOpacity(0.08),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: WerColors.gold.withOpacity(0.3))),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              color: WerColors.gold, size: 18),
+          const SizedBox(width: 6),
+          Text(playing ? 'Pause preview' : 'Play preview',
+              style: const TextStyle(
+                  color: WerColors.gold,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600)),
+        ]),
+      ),
     );
   }
 
@@ -1219,44 +1230,34 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
     );
   }
 
+  // Small square cover box
   Widget _coverBox(bool isDark, Color sub) {
     return GestureDetector(
       onTap: _pickCover,
       child: AspectRatio(
         aspectRatio: 1,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(16),
           child: Container(
             decoration: _boxDeco(isDark, _cover != null),
             child: _cover == null
                 ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                     Icon(Icons.add_photo_alternate_outlined,
-                        color: WerColors.gold.withOpacity(0.7), size: 48),
-                    const SizedBox(height: 8),
-                    Text('Add cover', style: TextStyle(color: sub)),
-                    Text('Square crop',
+                        color: WerColors.gold.withOpacity(0.7), size: 30),
+                    const SizedBox(height: 6),
+                    Text('Add cover',
                         style: TextStyle(color: sub, fontSize: 11)),
                   ])
                 : Stack(fit: StackFit.expand, children: [
                     Image.file(_cover!, fit: BoxFit.cover),
                     Positioned(
-                      top: 8,
-                      right: 8,
+                      top: 6,
+                      right: 6,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 5),
-                        decoration: goldButtonDecoration(radius: 20),
-                        child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.crop, color: Colors.black, size: 13),
-                              SizedBox(width: 4),
-                              Text('Change',
-                                  style: TextStyle(
-                                      color: Colors.black,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold)),
-                            ]),
+                        padding: const EdgeInsets.all(5),
+                        decoration: goldButtonDecoration(radius: 14),
+                        child: const Icon(Icons.crop,
+                            color: Colors.black, size: 13),
                       ),
                     ),
                   ]),
@@ -1266,7 +1267,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
     );
   }
 
-  Widget _rightsNotice(Color sub) => Container(
+  Widget _rightsNotice() => Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
           color: WerColors.gold.withOpacity(0.08),
@@ -1277,10 +1278,10 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
           const Icon(Icons.verified_user_rounded,
               color: WerColors.gold, size: 16),
           const SizedBox(width: 10),
-          Expanded(
+          const Expanded(
               child: Text(
             'By uploading, you confirm: I own this work or have full rights to distribute it.',
-            style: TextStyle(color: sub, fontSize: 12, height: 1.4),
+            style: TextStyle(color: _blue, fontSize: 12, height: 1.4),
           )),
         ]),
       );
@@ -1559,54 +1560,6 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
   }
 
   // ═════════════════════════════════════════════════════════
-  // UPLOADING VIEW
-  // ═════════════════════════════════════════════════════════
-  Widget _uploadingView(bool isDark, Color text, Color sub) {
-    return Center(
-        child: Padding(
-      padding: const EdgeInsets.all(40),
-      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-        if (_progress < 1.0)
-          SizedBox(
-              width: 130,
-              height: 130,
-              child: Stack(alignment: Alignment.center, children: [
-                CircularProgressIndicator(
-                    value: _progress,
-                    strokeWidth: 6,
-                    backgroundColor: isDark ? Colors.white12 : Colors.black12,
-                    valueColor:
-                        const AlwaysStoppedAnimation<Color>(WerColors.gold)),
-                Text('${(_progress * 100).toInt()}%',
-                    style: GoogleFonts.manrope(
-                        color: WerColors.gold,
-                        fontSize: 26,
-                        fontWeight: FontWeight.bold)),
-              ]))
-        else
-          const Text('🎉', style: TextStyle(fontSize: 90)),
-        const SizedBox(height: 30),
-        Text(_progress < 1.0 ? 'Uploading to WER...' : 'Upload Complete!',
-            style: GoogleFonts.manrope(
-                color: text, fontSize: 22, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 10),
-        Text(_status,
-            style: TextStyle(color: sub, fontSize: 13),
-            textAlign: TextAlign.center),
-        const SizedBox(height: 30),
-        ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: LinearProgressIndicator(
-              value: _progress,
-              backgroundColor: isDark ? Colors.white12 : Colors.black12,
-              valueColor: const AlwaysStoppedAnimation<Color>(WerColors.gold),
-              minHeight: 8,
-            )),
-      ]),
-    ));
-  }
-
-  // ═════════════════════════════════════════════════════════
   // SMALL HELPERS
   // ═════════════════════════════════════════════════════════
   Widget _title(String t, String s, Color sub) =>
@@ -1643,18 +1596,23 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: sel
-            ? goldButtonDecoration(radius: 20)
-            : BoxDecoration(
-                color: isDark
-                    ? Colors.white.withOpacity(0.06)
-                    : Colors.black.withOpacity(0.05),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: WerColors.gold.withOpacity(0.3)),
-              ),
+        decoration: BoxDecoration(
+          // Selected: solid white (dark theme) or dark (light theme).
+          // No gold, no glow.
+          color: sel
+              ? (isDark ? Colors.white : Colors.black87)
+              : (isDark
+                  ? Colors.white.withOpacity(0.06)
+                  : Colors.black.withOpacity(0.05)),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+              color: sel
+                  ? (isDark ? Colors.white : Colors.black87)
+                  : (isDark ? Colors.white24 : Colors.black26)),
+        ),
         child: Text(label,
             style: TextStyle(
-                color: sel ? Colors.black : text,
+                color: sel ? (isDark ? Colors.black : Colors.white) : text,
                 fontWeight: sel ? FontWeight.bold : FontWeight.normal,
                 fontSize: 13)),
       ),

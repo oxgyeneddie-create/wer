@@ -9,6 +9,10 @@ import 'library_service.dart';
 import 'library_register_screen.dart';
 import 'draft_service.dart';
 import 'upload_wizard_screen.dart';
+import 'upload_manager.dart';
+import 'song_cleanup.dart';
+import 'package:audio_service/audio_service.dart' show MediaItem;
+import 'globals.dart' show audioHandler;
 
 String _ago(int ms) {
   final diff = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ms));
@@ -33,10 +37,37 @@ class _StudioScreenState extends State<StudioScreen> {
   List<Map<String, dynamic>> _drafts = [];
   bool _loading = true;
 
+  // Remember the last upload state, so Drafts only reload when it changes
+  bool _lastBusy = UploadManager.instance.busy;
+  int _lastDone = UploadManager.instance.completedCount;
+
   @override
   void initState() {
     super.initState();
+    UploadManager.instance.addListener(_onUpload);
     _load();
+  }
+
+  @override
+  void dispose() {
+    UploadManager.instance.removeListener(_onUpload);
+    super.dispose();
+  }
+
+  void _onUpload() {
+    final m = UploadManager.instance;
+    if (m.busy != _lastBusy || m.completedCount != _lastDone) {
+      _lastBusy = m.busy;
+      _lastDone = m.completedCount;
+      _loadDrafts();
+    }
+  }
+
+  // Hide the draft that is uploading right now
+  List<Map<String, dynamic>> _visible(List<Map<String, dynamic>> drafts) {
+    final active = UploadManager.instance.activeDraftId;
+    if (active == null) return drafts;
+    return drafts.where((d) => d['id'] != active).toList();
   }
 
   Future<void> _load() async {
@@ -50,7 +81,7 @@ class _StudioScreenState extends State<StudioScreen> {
     if (!mounted) return;
     setState(() {
       _library = lib;
-      _drafts = drafts;
+      _drafts = _visible(drafts);
       _loading = false;
     });
   }
@@ -59,7 +90,7 @@ class _StudioScreenState extends State<StudioScreen> {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
     final drafts = await DraftService.load(user.uid);
-    if (mounted) setState(() => _drafts = drafts);
+    if (mounted) setState(() => _drafts = _visible(drafts));
   }
 
   Future<void> _openRegister() async {
@@ -379,7 +410,10 @@ class _MyCatalogList extends StatelessWidget {
             final genre = (song['genre'] ?? '') as String;
             final subtitle = genre.isEmpty ? artist : '$artist · $genre';
 
-            return Padding(
+            return Column(mainAxisSize: MainAxisSize.min, children: [
+              InkWell(
+              onTap: () => _play(songs, index - 1),
+              child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
               child: Row(children: [
                 // Cover
@@ -462,8 +496,22 @@ class _MyCatalogList extends StatelessWidget {
                                 ],
                               ));
                       if (confirm == true) {
-                        await SongService.deleteSong(song['id'],
-                            song['url'] ?? '', song['cover_url']);
+                        final messenger = ScaffoldMessenger.of(context);
+                        try {
+                          await deleteSongEverywhere(song['id'],
+                              (song['url'] ?? '').toString(), song['cover_url']);
+                        } catch (e) {
+                          messenger.showSnackBar(SnackBar(
+                            content: Text('Could not delete: $e',
+                                style: const TextStyle(
+                                    color: Color(0xFFFF0000),
+                                    fontWeight: FontWeight.w600)),
+                            backgroundColor: WerColors.darkBg2,
+                            behavior: SnackBarBehavior.floating,
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                          ));
+                        }
                       }
                     }
                   },
@@ -479,11 +527,41 @@ class _MyCatalogList extends StatelessWidget {
                   ],
                 ),
               ]),
-            );
+            )),
+              // Thin line under each song (not cards)
+              Divider(
+                  height: 1,
+                  thickness: 0.6,
+                  indent: 84,
+                  endIndent: 16,
+                  color: isDark ? Colors.white12 : Colors.black12),
+            ]);
           },
         );
       },
     );
+  }
+
+  // Play the whole catalog, starting from the song that was tapped
+  void _play(List<Map<String, dynamic>> songs, int tappedIndex) {
+    final items = <MediaItem>[];
+    var start = 0;
+    for (var i = 0; i < songs.length; i++) {
+      final s = songs[i];
+      final url = (s['url'] ?? '').toString();
+      if (url.isEmpty) continue;
+      if (i == tappedIndex) start = items.length;
+      final cover = (s['cover_url'] ?? '').toString();
+      items.add(MediaItem(
+        id: url,
+        title: (s['title'] ?? 'Unknown').toString(),
+        artist: (s['artist'] ?? '').toString(),
+        artUri: cover.isEmpty ? null : Uri.tryParse(cover),
+        extras: {'songId': s['id'], 'genre': s['genre']},
+      ));
+    }
+    if (items.isEmpty) return;
+    audioHandler.playFromList(items, start);
   }
 
   Widget _defaultCover() => Container(

@@ -435,6 +435,8 @@ class BlockService {
 // SONGS
 // ─────────────────────────────────────────────────────────────
 class SongService {
+    /// Goes up by one whenever a song is deleted, so Home can refresh itself.
+  static final ValueNotifier<int> changeTick = ValueNotifier<int>(0);
     static Future<Map<String, dynamic>?> uploadSong({
     required File audioFile,
     File? coverImage,
@@ -632,16 +634,42 @@ class SongService {
         .order('created_at', ascending: false);
   }
 
-  static Future<void> deleteSong(
+    static Future<void> deleteSong(
       int songId, String audioUrl, String? coverUrl) async {
+    // 1. Remove the song itself
     await _db.from('songs').delete().eq('id', songId);
-    final audioKey = audioUrl.replaceFirst('${WerConfig.r2PublicUrl}/', '');
-    await R2Service.delete(audioKey);
-    if (coverUrl != null) {
-      await R2Service.delete(coverUrl.replaceFirst('${WerConfig.r2PublicUrl}/', ''));
+
+    // 2. Remove everything that points at the song (errors ignored)
+    for (final table in ['song_likes', 'play_events', 'user_signals']) {
+      try {
+        await _db.from(table).delete().eq('song_id', songId);
+      } catch (_) {}
+    }
+
+    // 3. Tell Home to refresh right away
+    changeTick.value++;
+
+    // 4. Remove the files from R2
+    String keyOf(String url) {
+      final path = Uri.tryParse(url)?.path ?? url;
+      return path.startsWith('/') ? path.substring(1) : path;
+    }
+
+    if (audioUrl.isNotEmpty) await R2Service.delete(keyOf(audioUrl));
+    if (coverUrl != null && coverUrl.isNotEmpty) {
+      // Album songs share one cover, so only delete it when no song uses it
+      try {
+        final others = await _db
+            .from('songs')
+            .select('id')
+            .eq('cover_url', coverUrl)
+            .limit(1);
+        if ((others as List).isEmpty) {
+          await R2Service.delete(keyOf(coverUrl));
+        }
+      } catch (_) {}
     }
   }
-
   static Future<void> incrementPlays(int songId) async {
     await _db.rpc('increment_plays', params: {'song_id': songId});
   }
