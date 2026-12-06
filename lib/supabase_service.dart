@@ -14,8 +14,19 @@ class WerConfig {
   static const supabaseUrl      = 'https://bxxzswqerctyscwttipg.supabase.co';
   static const supabaseAnonKey  = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ4eHpzd3FlcmN0eXNjd3R0aXBnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM4ODUyNzUsImV4cCI6MjA4OTQ2MTI3NX0.p9VX42ARbw7UC6GkBW0clrGA2haEIa_usi7ofjB7wlY';
   static const workerUrl        = 'https://wer-upload.jostarsociety.workers.dev';
-  static const workerAuthSecret = 'WER@2026#Uganda';
   static const r2PublicUrl      = 'https://pub-150d5a7a99c04e90ba976330c742e0ae.r2.dev';
+}
+
+// Worker auth: the app sends the signed-in user's Firebase ID token.
+// The Worker verifies it, so no shared secret ships inside the app.
+class WorkerAuth {
+  static Future<Map<String, String>> headers([Map<String, String>? extra]) async {
+    final token = await fb.FirebaseAuth.instance.currentUser?.getIdToken();
+    return {
+      if (token != null) 'Authorization': 'Bearer $token',
+      ...?extra,
+    };
+  }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -52,10 +63,7 @@ class R2Service {
       final response = await http.put(
         endpoint,
         body: bytes,
-        headers: {
-          'Content-Type': contentType,
-          'X-WER-Auth':   WerConfig.workerAuthSecret,
-        },
+        headers: await WorkerAuth.headers({'Content-Type': contentType}),
       );
 
       if (response.statusCode == 200) {
@@ -93,10 +101,7 @@ class R2Service {
       final response = await http.put(
         endpoint,
         body: bytes,
-        headers: {
-          'Content-Type': contentType,
-          'X-WER-Auth':   WerConfig.workerAuthSecret,
-        },
+        headers: await WorkerAuth.headers({'Content-Type': contentType}),
       );
 
       if (response.statusCode == 200) {
@@ -118,7 +123,7 @@ class R2Service {
     try {
       final response = await http.delete(
         Uri.parse('${WerConfig.workerUrl}/$key'),
-        headers: {'X-WER-Auth': WerConfig.workerAuthSecret},
+        headers: await WorkerAuth.headers(),
       );
       return response.statusCode == 200;
     } catch (e) {
@@ -179,10 +184,7 @@ class UserService {
     try {
       final response = await http.patch(
         Uri.parse('${WerConfig.workerUrl}/profile'),
-        headers: {
-          'Content-Type': 'application/json',
-          'X-WER-Auth':   WerConfig.workerAuthSecret,
-        },
+        headers: await WorkerAuth.headers({'Content-Type': 'application/json'}),
         body: jsonEncode(fields),
       );
       if (response.statusCode == 200) {
