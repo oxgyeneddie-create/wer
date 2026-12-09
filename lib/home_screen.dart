@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'dart:async';
 import 'dart:ui';
 import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -26,6 +27,7 @@ import 'signup_screen.dart';
 import 'theme.dart';
 import 'globals.dart';
 import 'supabase_service.dart';
+import 'banner_service.dart';
 import 'wer_providers.dart';
 import 'genre_screen.dart'; // 3a
 import 'profile_screen.dart'; // the Profile tab now lives in its own file
@@ -623,7 +625,7 @@ class _HomePageState extends State<HomePage>
                     const SliverToBoxAdapter(child: _WerHeader()),
 
                     // ── BILLBOARD ────────────────────────────────────
-                    SliverToBoxAdapter(child: _Billboard(tc: tc, height: 200)),
+                    SliverToBoxAdapter(child: _Billboard(tc: tc, height: 230)),
 
                     // ── 3-PHASE (first content section) ─────────────
                     SliverToBoxAdapter(
@@ -1761,7 +1763,8 @@ class _WerHeader extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-// BILLBOARD
+// BILLBOARD — Featured hero card. Shows banner images from the
+// `banners` table (swipe, auto-advances). No banners = placeholder.
 // ─────────────────────────────────────────────────────────────
 class _Billboard extends StatefulWidget {
   final WerThemeColors tc;
@@ -1775,6 +1778,10 @@ class _BillboardState extends State<_Billboard>
     with SingleTickerProviderStateMixin {
   late AnimationController _ctrl;
   late Animation<double> _glow;
+  final PageController _page = PageController();
+  Timer? _timer;
+  List<Map<String, dynamic>> _banners = [];
+  int _index = 0;
 
   @override
   void initState() {
@@ -1783,10 +1790,126 @@ class _BillboardState extends State<_Billboard>
       ..repeat(reverse: true);
     _glow = Tween<double>(begin: 0.06, end: 0.22)
         .animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut));
+    _loadBanners();
+  }
+
+  Future<void> _loadBanners() async {
+    final list = await BannerService.getActive();
+    if (!mounted) return;
+    setState(() => _banners = list);
+    _timer?.cancel();
+    if (list.length > 1) {
+      _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+        if (!mounted || !_page.hasClients || _banners.length < 2) return;
+        final next = (_index + 1) % _banners.length;
+        _page.animateToPage(next,
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeInOut);
+      });
+    }
   }
 
   @override
-  void dispose() { _ctrl.dispose(); super.dispose(); }
+  void dispose() {
+    _timer?.cancel();
+    _page.dispose();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Widget _placeholderContent() {
+    return Stack(children: [
+      Positioned.fill(
+        child: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                WerColors.gold.withOpacity(0.15),
+                Colors.black.withOpacity(0.7),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: WerColors.gold.withOpacity(0.2),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: WerColors.gold.withOpacity(0.5)),
+              ),
+              child: Text('FEATURED',
+                  style: werHeader(
+                      fontSize: 9,
+                      color: WerColors.goldLight,
+                      letterSpacing: 2)),
+            ),
+          ],
+        ),
+      ),
+      Positioned(
+        right: 20,
+        bottom: 20,
+        child: Container(
+          width: 48,
+          height: 48,
+          decoration: goldButtonDecoration(radius: 24),
+          child: const Icon(Icons.play_arrow_rounded,
+              color: Colors.black, size: 28),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _bannerContent() {
+    return Stack(children: [
+      PageView.builder(
+        controller: _page,
+        itemCount: _banners.length,
+        onPageChanged: (i) => setState(() => _index = i),
+        itemBuilder: (_, i) {
+          final url = (_banners[i]['image_url'] ?? '').toString();
+          return Image.network(
+            url,
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+            errorBuilder: (_, __, ___) => _placeholderContent(),
+          );
+        },
+      ),
+      if (_banners.length > 1)
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 10,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(_banners.length, (i) {
+              final on = i == _index;
+              return AnimatedContainer(
+                duration: const Duration(milliseconds: 250),
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                width: on ? 16 : 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: on ? WerColors.gold : Colors.white38,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              );
+            }),
+          ),
+        ),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1815,53 +1938,7 @@ class _BillboardState extends State<_Billboard>
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(24),
-            child: Stack(children: [
-              Positioned.fill(
-                child: Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        WerColors.gold.withOpacity(0.15),
-                        Colors.black.withOpacity(0.7),
-                      ],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: WerColors.gold.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: WerColors.gold.withOpacity(0.5)),
-                      ),
-                      child: Text('FEATURED',
-                          style: werHeader(
-                              fontSize: 9,
-                              color: WerColors.goldLight,
-                              letterSpacing: 2)),
-                    ),
-                  ],
-                ),
-              ),
-              Positioned(
-                right: 20, bottom: 20,
-                child: Container(
-                  width: 48, height: 48,
-                  decoration: goldButtonDecoration(radius: 24),
-                  child: const Icon(Icons.play_arrow_rounded,
-                      color: Colors.black, size: 28),
-                ),
-              ),
-            ]),
+            child: _banners.isEmpty ? _placeholderContent() : _bannerContent(),
           ),
         ),
       ),
