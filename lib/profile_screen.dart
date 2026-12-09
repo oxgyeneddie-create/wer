@@ -27,6 +27,11 @@ import 'home_screen.dart' show HomeScreen, werHeader, werBody;
 // Everyone starts as a listener. Creating music is a separate,
 // opt-in step: "Open a library". Cover photos belong to libraries
 // (artists) only. Listeners just have a profile photo.
+//
+// Library owners: the cover photo runs up behind the status bar,
+// the artist name sits on top of it, and the small corner photo is
+// gone. Account options (edit profile, photo, QR, switch account)
+// live in the "Account" section of the list below.
 // ─────────────────────────────────────────────────────────────
 const Color _sub = Color(0xFFA39E94);
 const Color _ok = Color(0xFF3DDC84);
@@ -54,7 +59,7 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   Map<String, dynamic>? _library; // set once the user has opened a library
   bool _libLoaded = false;
-  int _libSongs = 0, _libPlays = 0;
+  int _libSongs = 0;
 
   @override
   void initState() {
@@ -132,19 +137,15 @@ class _ProfileScreenState extends State<ProfileScreen>
     if (user == null) return;
     try {
       final lib = await LibraryService.getMyLibrary(user.uid);
-      int songs = 0, plays = 0;
+      int songs = 0;
       if (lib != null) {
         final rows = await SongService.getSongsByLibrary(lib['id'].toString());
         songs = rows.length;
-        for (final r in rows) {
-          plays += (r['plays'] as num?)?.toInt() ?? 0;
-        }
       }
       if (!mounted) return;
       setState(() {
         _library = lib;
         _libSongs = songs;
-        _libPlays = plays;
         _libLoaded = true;
       });
     } catch (_) {
@@ -380,7 +381,8 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   // ═════════════════════════════════════════════════════════
-  // ACCOUNT SHEET (tap the avatar)
+  // ACCOUNT SHEET (listener: tap the corner photo;
+  // library owner: "Switch account" row in the Account section)
   // ═════════════════════════════════════════════════════════
   void _openAccountSheet() {
     HapticFeedback.lightImpact();
@@ -557,93 +559,103 @@ class _ProfileScreenState extends State<ProfileScreen>
     super.build(context);
     final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
     final hasLibrary = _library != null;
+    final topInset = MediaQuery.of(context).padding.top;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: SafeArea(
-        bottom: false,
-        child: RefreshIndicator(
-          color: WerColors.gold,
-          backgroundColor: WerColors.charcoalRaised,
-          onRefresh: () async {
-            _loadUserData();
-            await _loadLibrary();
-          },
-          child: ListView(
-            physics: const BouncingScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics()),
-            padding: const EdgeInsets.only(bottom: 200),
-            children: [
-              _header(),
-              const SizedBox(height: 20),
+      body: RefreshIndicator(
+        color: WerColors.gold,
+        backgroundColor: WerColors.charcoalRaised,
+        edgeOffset: topInset,
+        onRefresh: () async {
+          _loadUserData();
+          await _loadLibrary();
+        },
+        child: ListView(
+          physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics()),
+          // Library owners: no top padding, so the cover reaches the very top.
+          padding: EdgeInsets.only(top: hasLibrary ? 0 : topInset, bottom: 200),
+          children: [
+            if (hasLibrary) _libraryHero() else _header(),
+            SizedBox(height: hasLibrary ? 8 : 20),
 
-              // Library card (after opening a library) or the flat row
-              if (hasLibrary)
-                _libraryCard()
-              else if (_libLoaded)
-                _row(Icons.library_music_outlined, 'Open a library',
-                    subtitle: 'Upload and share your own music',
-                    color: WerColors.gold,
-                    onTap: _openLibrary),
+            // Flat "Open a library" row (listeners only)
+            if (!hasLibrary && _libLoaded)
+              _row(Icons.library_music_outlined, 'Open a library',
+                  subtitle: 'Upload and share your own music',
+                  color: WerColors.gold,
+                  onTap: _openLibrary),
 
-              // Roots wallet
-              _row(Icons.account_balance_wallet_outlined, 'Roots Wallet',
-                  subtitle: '$_rootsBalance Roots',
-                  trailing: 'Top up',
-                  onTap: () => _toast('Top up is coming soon')),
+            // Roots wallet
+            _row(Icons.account_balance_wallet_outlined, 'Roots Wallet',
+                subtitle: '$_rootsBalance Roots',
+                trailing: 'Top up',
+                onTap: () => _toast('Top up is coming soon')),
 
-              _section('My music'),
-              _row(Icons.favorite_border_rounded, 'Liked songs',
-                  onTap: () => _push(_SongsListScreen(
-                      title: 'Liked songs',
-                      emptyText: 'Songs you like will show here',
-                      loader: _loadLiked))),
-              _row(Icons.queue_music_rounded, 'Playlists'),
-              _row(Icons.download_for_offline_outlined, 'Downloads'),
-              _row(Icons.history_rounded, 'Play history',
-                  onTap: () => _push(_SongsListScreen(
-                      title: 'Play history',
-                      emptyText: 'Songs you play will show here',
-                      loader: _loadHistory))),
+            _section('My music'),
+            _row(Icons.favorite_border_rounded, 'Liked songs',
+                onTap: () => _push(_SongsListScreen(
+                    title: 'Liked songs',
+                    emptyText: 'Songs you like will show here',
+                    loader: _loadLiked))),
+            _row(Icons.queue_music_rounded, 'Playlists'),
+            _row(Icons.download_for_offline_outlined, 'Downloads'),
+            _row(Icons.history_rounded, 'Play history',
+                onTap: () => _push(_SongsListScreen(
+                    title: 'Play history',
+                    emptyText: 'Songs you play will show here',
+                    loader: _loadHistory))),
 
-              _section('Following'),
-              _row(Icons.people_outline_rounded, 'Artists',
-                  subtitle: '$_followingCount following',
-                  onTap: () => _push(_ProfileFollowingScreen(uid: uid))),
-              _row(Icons.event_outlined, 'Events'),
+            _section('Following'),
+            _row(Icons.people_outline_rounded, 'Artists',
+                subtitle: '$_followingCount following',
+                onTap: () => _push(_ProfileFollowingScreen(uid: uid))),
+            _row(Icons.event_outlined, 'Events'),
 
-              if (hasLibrary) ...[
-                _section('My library'),
-                _row(Icons.mic_rounded, 'Studio', onTap: _openStudio),
-                _row(Icons.library_music_outlined, 'My library'),
-                _row(Icons.sensors_rounded, 'Go live'),
-                _row(Icons.payments_outlined, 'Earnings & Withdraw'),
-              ],
-
-              _section('Wallet'),
-              _row(Icons.add_card_rounded, 'Top up'),
-              _row(Icons.send_rounded, 'Send Roots'),
-              _row(Icons.receipt_long_outlined, 'Transactions'),
-
-              _section('Preferences'),
-              _row(Icons.cleaning_services_outlined, 'Storage & Cache',
-                  onTap: () => _push(const _StorageScreen())),
-              _row(Icons.block_outlined, 'Blocked artists',
-                  onTap: () => _push(const _BlockedArtistsScreen())),
-              _row(Icons.privacy_tip_outlined, 'Privacy policy',
-                  onTap: () => _push(const _PrivacyPolicyScreen())),
-              _row(Icons.help_outline_rounded, 'Help & support',
-                  onTap: _openHelp),
-              _row(Icons.logout_rounded, 'Log out',
-                  color: _errRed, onTap: _logOut, showChevron: false),
+            if (hasLibrary) ...[
+              _section('My library'),
+              _row(Icons.mic_rounded, 'Studio', onTap: _openStudio),
+              _row(Icons.library_music_outlined, 'My library'),
+              _row(Icons.sensors_rounded, 'Go live'),
+              _row(Icons.payments_outlined, 'Earnings & Withdraw'),
             ],
-          ),
+
+            _section('Wallet'),
+            _row(Icons.add_card_rounded, 'Top up'),
+            _row(Icons.send_rounded, 'Send Roots'),
+            _row(Icons.receipt_long_outlined, 'Transactions'),
+
+            _section('Account'),
+            _row(Icons.edit_outlined, 'Edit profile',
+                subtitle: _displayName.isEmpty ? null : _displayName,
+                onTap: _openEditProfile),
+            _row(Icons.photo_camera_outlined, 'Change account photo',
+                onTap: _pickProfileImage),
+            _row(Icons.qr_code_2_rounded, 'Share profile (QR)',
+                onTap: _showQR),
+            _row(Icons.switch_account_outlined, 'Switch account',
+                subtitle: _email.isEmpty ? null : _email,
+                onTap: _openAccountSheet),
+
+            _section('Preferences'),
+            _row(Icons.cleaning_services_outlined, 'Storage & Cache',
+                onTap: () => _push(const _StorageScreen())),
+            _row(Icons.block_outlined, 'Blocked artists',
+                onTap: () => _push(const _BlockedArtistsScreen())),
+            _row(Icons.privacy_tip_outlined, 'Privacy policy',
+                onTap: () => _push(const _PrivacyPolicyScreen())),
+            _row(Icons.help_outline_rounded, 'Help & support',
+                onTap: _openHelp),
+            _row(Icons.logout_rounded, 'Log out',
+                color: _errRed, onTap: _logOut, showChevron: false),
+          ],
         ),
       ),
     );
   }
 
-  // ── Header: name + username on the left, avatar on the right ──
+  // ── Listener header: name + username on the left, avatar on the right ──
   Widget _header() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
@@ -700,8 +712,9 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  // ── Library card: full-bleed cover with a fade, centred photo, stats ──
-  Widget _libraryCard() {
+  // ── Library hero: full-bleed cover up to the top of the screen,
+  //    artist name on the cover, centred photo, Songs / Roots / Followers ──
+  Widget _libraryHero() {
     final lib = _library!;
     String? pick(List<String> keys) {
       for (final k in keys) {
@@ -711,8 +724,13 @@ class _ProfileScreenState extends State<ProfileScreen>
       return null;
     }
 
+    final topInset = MediaQuery.of(context).padding.top;
     final cover = pick(['cover_url', 'cover_photo_url', 'banner_url']);
-    final photo = pick(['photo_url', 'avatar_url', 'profile_photo_url', 'image_url']);
+    String? photo =
+        pick(['photo_url', 'avatar_url', 'profile_photo_url', 'image_url']);
+    if (photo == null && _photoUrl != null && _photoUrl!.isNotEmpty) {
+      photo = _photoUrl;
+    }
     final name = (lib['stage_name'] ?? _displayName).toString();
     final from = (lib['from_label'] ?? '').toString();
 
@@ -729,80 +747,103 @@ class _ProfileScreenState extends State<ProfileScreen>
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight)));
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      height: 250,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: Stack(children: [
-          Positioned.fill(
-              child: cover != null
-                  ? Image.network(cover,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => fallbackCover())
-                  : fallbackCover()),
-          // fade into the page
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  stops: const [0.0, 0.45, 1.0],
-                  colors: [
-                    Colors.transparent,
-                    WerColors.charcoal.withOpacity(0.7),
-                    WerColors.charcoal,
-                  ],
-                ),
+    return SizedBox(
+      height: 310 + topInset,
+      child: Stack(children: [
+        // cover photo, edge to edge
+        Positioned.fill(
+            child: cover != null
+                ? Image.network(cover,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => fallbackCover())
+                : fallbackCover()),
+        // soft dark band at the top so the name and status bar stay readable
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: topInset + 110,
+          child: const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xAA000000), Colors.transparent],
               ),
             ),
           ),
-          Positioned.fill(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-                Container(
-                  width: 78,
-                  height: 78,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: const LinearGradient(
-                        colors: [WerColors.goldLight, WerColors.purple]),
-                    border: Border.all(color: WerColors.charcoal, width: 3),
-                    image: photo != null
-                        ? DecorationImage(
-                            image: NetworkImage(photo), fit: BoxFit.cover)
-                        : null,
-                  ),
-                  child: photo == null
-                      ? Center(
-                          child: Text(
-                              name.isNotEmpty ? name[0].toUpperCase() : 'W',
-                              style: werBody(
-                                  color: Colors.black,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 28)))
-                      : null,
-                ),
-                const SizedBox(height: 8),
-                Text(name,
-                    style: werHeader(fontSize: 18, color: WerColors.warmWhite),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
-                if (from.isNotEmpty)
-                  Text(from, style: werBody(fontSize: 12, color: _sub)),
-                const SizedBox(height: 12),
-                Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                  stat('$_libSongs', 'Songs'),
-                  stat('$_libPlays', 'Plays'),
-                  stat('$_followersCount', 'Followers'),
-                ]),
-              ]),
+        ),
+        // fade into the page at the bottom
+        Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const [0.0, 0.5, 1.0],
+                colors: [
+                  Colors.transparent,
+                  WerColors.charcoal.withOpacity(0.7),
+                  WerColors.charcoal,
+                ],
+              ),
             ),
           ),
-        ]),
-      ),
+        ),
+        // artist name (instead of the username)
+        Positioned(
+          top: topInset + 16,
+          left: 20,
+          right: 20,
+          child: Text(name,
+              style: werHeader(fontSize: 28, color: WerColors.warmWhite)
+                  .copyWith(shadows: const [
+                Shadow(color: Colors.black54, blurRadius: 10)
+              ]),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis),
+        ),
+        // photo, place, stats
+        Positioned(
+          left: 16,
+          right: 16,
+          bottom: 14,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 84,
+              height: 84,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                    colors: [WerColors.goldLight, WerColors.purple]),
+                border: Border.all(color: WerColors.charcoal, width: 3),
+                image: photo != null
+                    ? DecorationImage(
+                        image: NetworkImage(photo), fit: BoxFit.cover)
+                    : null,
+              ),
+              child: photo == null
+                  ? Center(
+                      child: Text(name.isNotEmpty ? name[0].toUpperCase() : 'W',
+                          style: werBody(
+                              color: Colors.black,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 30)))
+                  : null,
+            ),
+            if (from.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(from, style: werBody(fontSize: 12, color: _sub)),
+            ],
+            const SizedBox(height: 12),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              stat('$_libSongs', 'Songs'),
+              stat('$_rootsBalance', 'Roots'),
+              stat('$_followersCount', 'Followers'),
+            ]),
+          ]),
+        ),
+      ]),
     );
   }
 
