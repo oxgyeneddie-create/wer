@@ -20,6 +20,9 @@ import 'theme.dart';
 import 'globals.dart' show audioHandler;
 import 'supabase_service.dart';
 import 'song_cleanup.dart';
+import 'favorites_service.dart';
+import 'favourites_screen.dart';
+import 'notifications_screen.dart';
 import 'home_screen.dart' show HomeScreen, werHeader, werBody;
 
 // ─────────────────────────────────────────────────────────────
@@ -36,6 +39,10 @@ import 'home_screen.dart' show HomeScreen, werHeader, werBody;
 const Color _sub = Color(0xFFA39E94);
 const Color _ok = Color(0xFF3DDC84);
 const Color _errRed = Color(0xFFFF0000);
+
+/// Web address of the hosted privacy policy (needed for the App Store).
+/// While this is empty the in-app text is shown instead.
+const String kPrivacyPolicyUrl = 'https://wer-legal.jostarsociety.workers.dev/';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -55,6 +62,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   String? _photoUrl;
   bool _isUploading = false;
   int _rootsBalance = 0, _followersCount = 0, _followingCount = 0;
+  int _favCount = 0;
   List<SavedAccount> _savedAccounts = [];
 
   Map<String, dynamic>? _library; // set once the user has opened a library
@@ -68,11 +76,18 @@ class _ProfileScreenState extends State<ProfileScreen>
     _loadSavedAccounts();
     _loadLibrary();
     songsChanged.addListener(_loadLibrary);
+    FavoritesService.load().then((_) => _syncFav());
+    FavoritesService.ids.addListener(_syncFav);
+  }
+
+  void _syncFav() {
+    if (mounted) setState(() => _favCount = FavoritesService.ids.value.length);
   }
 
   @override
   void dispose() {
     songsChanged.removeListener(_loadLibrary);
+    FavoritesService.ids.removeListener(_syncFav);
     super.dispose();
   }
 
@@ -351,6 +366,17 @@ class _ProfileScreenState extends State<ProfileScreen>
             }));
   }
 
+  Future<void> _openPrivacy() async {
+    if (kPrivacyPolicyUrl.isNotEmpty) {
+      try {
+        final ok = await launchUrl(Uri.parse(kPrivacyPolicyUrl),
+            mode: LaunchMode.externalApplication);
+        if (ok) return;
+      } catch (_) {}
+    }
+    if (mounted) _push(const _PrivacyPolicyScreen());
+  }
+
   Future<void> _openHelp() async {
     final uri = Uri(
         scheme: 'mailto',
@@ -599,6 +625,9 @@ class _ProfileScreenState extends State<ProfileScreen>
                     title: 'Liked songs',
                     emptyText: 'Songs you like will show here',
                     loader: _loadLiked))),
+            _row(Icons.star_border_rounded, 'Favourites',
+                subtitle: _favCount == 0 ? null : '$_favCount saved',
+                onTap: () => _push(const FavouritesScreen())),
             _row(Icons.queue_music_rounded, 'Playlists'),
             _row(Icons.download_for_offline_outlined, 'Downloads'),
             _row(Icons.history_rounded, 'Play history',
@@ -639,12 +668,14 @@ class _ProfileScreenState extends State<ProfileScreen>
                 onTap: _openAccountSheet),
 
             _section('Preferences'),
+            _row(Icons.notifications_none_rounded, 'Notifications',
+                onTap: () => _push(const NotificationsScreen())),
             _row(Icons.cleaning_services_outlined, 'Storage & Cache',
                 onTap: () => _push(const _StorageScreen())),
             _row(Icons.block_outlined, 'Blocked artists',
                 onTap: () => _push(const _BlockedArtistsScreen())),
             _row(Icons.privacy_tip_outlined, 'Privacy policy',
-                onTap: () => _push(const _PrivacyPolicyScreen())),
+                onTap: _openPrivacy),
             _row(Icons.help_outline_rounded, 'Help & support',
                 onTap: _openHelp),
             _row(Icons.logout_rounded, 'Log out',

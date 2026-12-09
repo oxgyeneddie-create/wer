@@ -10,6 +10,7 @@ import 'globals.dart';
 import 'theme.dart';
 import 'supabase_service.dart';
 import 'wer_providers.dart';
+import 'notification_prefs.dart';
 
 // ─────────────────────────────────────────────────────────────
 // LOCAL NOTIFICATIONS SETUP
@@ -49,6 +50,8 @@ Future<void> _initLocalNotifications() async {
 Future<void> _showLocalNotification(RemoteMessage message) async {
   final notification = message.notification;
   if (notification == null) return;
+  // Respect the user's Notifications settings (type comes from data.type)
+  if (!await NotificationPrefs.allows(message.data['type']?.toString())) return;
 
   const androidDetails = AndroidNotificationDetails(
     'wer_high_importance',
