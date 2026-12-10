@@ -27,7 +27,10 @@ String _ago(int ms) {
 // Drafts and the floating "+" to upload
 // ─────────────────────────────────────────────────────────────
 class StudioScreen extends StatefulWidget {
-  const StudioScreen({super.key});
+  // Shown at the top of the scrolling page (artist profile: cover, photo,
+  // stats, Roots wallet, Following, Analytics button)
+  final Widget? header;
+  const StudioScreen({super.key, this.header});
   @override
   State<StudioScreen> createState() => _StudioScreenState();
 }
@@ -221,39 +224,28 @@ class _StudioScreenState extends State<StudioScreen> {
       body = _noLibrary(isDark);
     } else {
       body = Stack(children: [
-        Column(children: [
-          // ── Header ───────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('🎙️ My Catalog',
-                        style: GoogleFonts.manrope(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w800,
-                            color: WerColors.gold)),
-                    const SizedBox(height: 2),
-                    Text(
-                        '${lib['stage_name']} · ${lib['from_label']}',
-                        style: TextStyle(
-                            color: isDark
-                                ? WerColors.darkTextSub
-                                : Colors.black54,
-                            fontSize: 12)),
-                  ]),
+        ListView(
+          padding: const EdgeInsets.only(bottom: 200),
+          children: [
+            if (widget.header != null) widget.header!,
+            // ── My Catalog title ─────────────────────────────
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+              child: Text('My Catalog',
+                  style: GoogleFonts.manrope(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: WerColors.warmWhite)),
             ),
-          ),
-          if (_drafts.isNotEmpty)
-            _DraftsSection(
-                drafts: _drafts,
-                isDark: isDark,
-                onOpen: (d) => _openUpload(draft: d),
-                onDelete: _deleteDraft),
-          Expanded(child: _MyCatalogList(isDark: isDark)),
-        ]),
+            if (_drafts.isNotEmpty)
+              _DraftsSection(
+                  drafts: _drafts,
+                  isDark: isDark,
+                  onOpen: (d) => _openUpload(draft: d),
+                  onDelete: _deleteDraft),
+            _MyCatalogList(isDark: isDark, shrink: true),
+          ],
+        ),
 
         // ── Floating plus button (above mini player + nav bar) ──
         Positioned(
@@ -275,7 +267,9 @@ class _StudioScreenState extends State<StudioScreen> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: SafeArea(bottom: false, child: body),
+      body: widget.header != null && lib != null
+          ? body
+          : SafeArea(bottom: false, child: body),
     );
   }
 }
@@ -355,7 +349,9 @@ class _DraftsSection extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────
 class _MyCatalogList extends StatelessWidget {
   final bool isDark;
-  const _MyCatalogList({required this.isDark});
+  // true = sits inside another scrolling page (does not scroll on its own)
+  final bool shrink;
+  const _MyCatalogList({required this.isDark, this.shrink = false});
 
   @override
   Widget build(BuildContext context) {
@@ -366,12 +362,16 @@ class _MyCatalogList extends StatelessWidget {
       stream: SongService.streamMySongs(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(
-              child: CircularProgressIndicator(color: WerColors.gold));
+          return const Padding(
+              padding: EdgeInsets.symmetric(vertical: 40),
+              child: Center(
+                  child: CircularProgressIndicator(color: WerColors.gold)));
         }
         final songs = snapshot.data ?? [];
         if (songs.isEmpty) {
-          return Center(
+          return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 40),
+              child: Center(
               child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -386,10 +386,12 @@ class _MyCatalogList extends StatelessWidget {
                 const SizedBox(height: 8),
                 Text('Tap + to share your music! 🎵',
                     style: TextStyle(color: subColor)),
-              ]));
+              ])));
         }
         return ListView.builder(
-          padding: const EdgeInsets.only(bottom: 200),
+          shrinkWrap: shrink,
+          physics: shrink ? const NeverScrollableScrollPhysics() : null,
+          padding: EdgeInsets.only(bottom: shrink ? 0 : 200),
           itemCount: songs.length + 1,
           itemBuilder: (context, index) {
             // First row: song count

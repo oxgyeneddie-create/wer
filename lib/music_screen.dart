@@ -9,6 +9,8 @@ import 'music_player_screen.dart';
 import 'theme.dart';
 import 'globals.dart';
 import 'supabase_service.dart';
+import 'app_role.dart';
+import 'library_register_screen.dart';
 
 // ─────────────────────────────────────────────────────────────
 // SONG ITEM MODEL — local device songs
@@ -410,6 +412,53 @@ class _MusicScreenState extends State<MusicScreen>
     );
   }
 
+  // Listeners: a small row that starts the "open a Studio" flow
+  Widget _openStudioRow() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () async {
+          HapticFeedback.mediumImpact();
+          final created = await Navigator.push<bool>(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => const LibraryRegisterScreen()));
+          if (created == true) await refreshArtistRole();
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: WerColors.charcoalRaised,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: WerColors.gold.withOpacity(0.35)),
+          ),
+          child: Row(children: [
+            const Icon(Icons.mic_rounded, color: WerColors.gold, size: 22),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Open a Studio',
+                        style: TextStyle(
+                            color: WerColors.warmWhite,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14)),
+                    Text('Upload and share your own music',
+                        style: TextStyle(
+                            color: WerColors.warmWhite.withOpacity(0.6),
+                            fontSize: 12)),
+                  ]),
+            ),
+            const Icon(Icons.chevron_right_rounded,
+                color: Colors.white38, size: 20),
+          ]),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -424,7 +473,7 @@ class _MusicScreenState extends State<MusicScreen>
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('🎵 Music',
+                Text('Library',
                     style: GoogleFonts.manrope(fontSize: 22, fontWeight: FontWeight.w800, color: WerColors.gold)),
                 StreamBuilder<MediaItem?>(
                   stream: audioHandler.mediaItem,
@@ -453,6 +502,13 @@ class _MusicScreenState extends State<MusicScreen>
                 ),
               ],
             ),
+          ),
+
+          // ── Open a Studio (listeners only) ────────────────
+          ValueListenableBuilder<bool>(
+            valueListenable: isArtistNotifier,
+            builder: (_, isArtist, __) =>
+                isArtist ? const SizedBox.shrink() : _openStudioRow(),
           ),
 
           // ── Search bar ────────────────────────────────────

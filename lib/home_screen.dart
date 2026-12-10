@@ -22,6 +22,8 @@ import 'music_player_screen.dart';
 import 'music_screen.dart';
 import 'community_screen.dart';
 import 'studio_screen.dart';
+import 'search_screen.dart';
+import 'app_role.dart';
 import 'discover_screen.dart';
 import 'signup_screen.dart';
 import 'theme.dart';
@@ -189,13 +191,6 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   int _currentIndex = 0;
   late AnimationController _navAnimCtrl;
-  final List<Widget> _screens = [
-    const HomePage(),
-    const CommunityScreen(),
-    const MusicScreen(),
-    const StudioScreen(),
-    const ProfileScreen(),
-  ];
 
   @override
   void initState() {
@@ -204,6 +199,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         vsync: this, duration: const Duration(milliseconds: 300));
     loadWerTheme();
     BlockService.load();
+    refreshArtistRole(); // decides Studio tab (artist) or Profile tab (listener)
   }
 
   @override
@@ -235,7 +231,16 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   valueListenable: songsChanged,
                   builder: (_, tick, __) => HomePage(key: ValueKey(tick)),
                 ),
-                ..._screens.skip(1),
+                const CommunityScreen(),
+                const SearchScreen(),
+                const MusicScreen(), // Library tab
+                // Last tab: artists get Studio, listeners get Profile
+                ValueListenableBuilder<bool>(
+                  valueListenable: isArtistNotifier,
+                  builder: (_, isArtist, __) => isArtist
+                      ? const StudioScreen(header: StudioProfileHeader())
+                      : const ProfileScreen(),
+                ),
               ]),
               Positioned(
                 bottom: 80,
@@ -250,8 +255,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ),
             ],
           ),
-          bottomNavigationBar: _GlassNavBar(
-              currentIndex: _currentIndex, onTap: _onNavTap, tc: tc),
+          bottomNavigationBar: ValueListenableBuilder<bool>(
+            valueListenable: isArtistNotifier,
+            builder: (_, isArtist, __) => _GlassNavBar(
+                currentIndex: _currentIndex,
+                onTap: _onNavTap,
+                tc: tc,
+                isArtist: isArtist),
+          ),
         );
       },
     );
@@ -265,17 +276,23 @@ class _GlassNavBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
   final WerThemeColors tc;
+  final bool isArtist;
   const _GlassNavBar(
-      {required this.currentIndex, required this.onTap, required this.tc});
+      {required this.currentIndex,
+      required this.onTap,
+      required this.tc,
+      required this.isArtist});
 
   @override
   Widget build(BuildContext context) {
     final items = [
       (Icons.home_rounded, 'Home'),
       (Icons.people_rounded, 'Community'),
-      (Icons.music_note_rounded, 'Music'),
-      (Icons.mic_rounded, 'Studio'),
-      (Icons.person_rounded, 'Profile'),
+      (Icons.search_rounded, 'Search'),
+      (Icons.library_music_rounded, 'Library'),
+      isArtist
+          ? (Icons.mic_rounded, 'Studio')
+          : (Icons.person_rounded, 'Profile'),
     ];
     return ClipRRect(
       child: BackdropFilter(

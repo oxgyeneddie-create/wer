@@ -23,6 +23,8 @@ import 'song_cleanup.dart';
 import 'favorites_service.dart';
 import 'favourites_screen.dart';
 import 'notifications_screen.dart';
+import 'roots_wallet_screen.dart';
+import 'app_role.dart';
 import 'home_screen.dart' show HomeScreen, werHeader, werBody;
 
 // ─────────────────────────────────────────────────────────────
@@ -44,8 +46,24 @@ const Color _errRed = Color(0xFFFF0000);
 /// While this is empty the in-app text is shown instead.
 const String kPrivacyPolicyUrl = 'https://wer-legal.jostarsociety.workers.dev/';
 
+// Three faces of the same screen:
+//  listener     = the normal Profile tab (listeners)
+//  studioHeader = the top part of the Studio tab (artists): cover, photo,
+//                 stats, Roots wallet, Following avatars, Analytics button
+//  analytics    = "Analytics & settings" (artists): numbers + every setting
+enum ProfileMode { listener, studioHeader, analytics }
+
+// Used by the Studio tab so it can show the artist profile at the top
+class StudioProfileHeader extends StatelessWidget {
+  const StudioProfileHeader({super.key});
+  @override
+  Widget build(BuildContext context) =>
+      const ProfileScreen(mode: ProfileMode.studioHeader);
+}
+
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  final ProfileMode mode;
+  const ProfileScreen({super.key, this.mode = ProfileMode.listener});
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
@@ -68,6 +86,8 @@ class _ProfileScreenState extends State<ProfileScreen>
   Map<String, dynamic>? _library; // set once the user has opened a library
   bool _libLoaded = false;
   int _libSongs = 0;
+  int _libPlays = 0;
+  List<Map<String, dynamic>> _libRows = [];
 
   @override
   void initState() {
@@ -153,14 +173,23 @@ class _ProfileScreenState extends State<ProfileScreen>
     try {
       final lib = await LibraryService.getMyLibrary(user.uid);
       int songs = 0;
+      int plays = 0;
+      List<Map<String, dynamic>> rows = [];
       if (lib != null) {
-        final rows = await SongService.getSongsByLibrary(lib['id'].toString());
+        rows = List<Map<String, dynamic>>.from(
+            await SongService.getSongsByLibrary(lib['id'].toString()));
         songs = rows.length;
+        for (final r in rows) {
+          plays += ((r['plays'] ?? 0) as num).toInt();
+        }
       }
+      isArtistNotifier.value = lib != null; // Studio tab for artists
       if (!mounted) return;
       setState(() {
         _library = lib;
         _libSongs = songs;
+        _libPlays = plays;
+        _libRows = rows;
         _libLoaded = true;
       });
     } catch (_) {
@@ -392,6 +421,26 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
   }
 
+  // Artists: all settings live inside Analytics
+  void _openAnalytics() {
+    HapticFeedback.lightImpact();
+    _push(Scaffold(
+      backgroundColor: WerColors.charcoal,
+      appBar: AppBar(
+        backgroundColor: WerColors.charcoal,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: WerColors.warmWhite),
+        title: Text('Analytics & settings',
+            style: werHeader(fontSize: 18, color: WerColors.warmWhite)),
+      ),
+      body: const ProfileScreen(mode: ProfileMode.analytics),
+    ));
+  }
+
+  // Roots link: Top up, Send Roots, Transactions (and Withdraw for artists)
+  void _openWallet() =>
+      _push(RootsWalletScreen(isArtist: _library != null));
+
   void _openStudio() {
     _push(Scaffold(
       backgroundColor: WerColors.charcoal,
@@ -583,7 +632,9 @@ class _ProfileScreenState extends State<ProfileScreen>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    if (widget.mode == ProfileMode.studioHeader) return _studioHeader();
     final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final isAnalytics = widget.mode == ProfileMode.analytics;
     final hasLibrary = _library != null;
     final topInset = MediaQuery.of(context).padding.top;
 
@@ -601,23 +652,16 @@ class _ProfileScreenState extends State<ProfileScreen>
           physics: const BouncingScrollPhysics(
               parent: AlwaysScrollableScrollPhysics()),
           // Library owners: no top padding, so the cover reaches the very top.
-          padding: EdgeInsets.only(top: hasLibrary ? 0 : topInset, bottom: 200),
+          padding: EdgeInsets.only(top: isAnalytics ? 8 : topInset, bottom: 200),
           children: [
-            if (hasLibrary) _libraryHero() else _header(),
-            SizedBox(height: hasLibrary ? 8 : 20),
-
-            // Flat "Open a library" row (listeners only)
-            if (!hasLibrary && _libLoaded)
-              _row(Icons.library_music_outlined, 'Open a library',
-                  subtitle: 'Upload and share your own music',
-                  color: WerColors.gold,
-                  onTap: _openLibrary),
+            if (isAnalytics) _analyticsBlock() else _header(),
+            SizedBox(height: isAnalytics ? 4 : 20),
 
             // Roots wallet
             _row(Icons.account_balance_wallet_outlined, 'Roots Wallet',
                 subtitle: '$_rootsBalance Roots',
                 trailing: 'Top up',
-                onTap: () => _toast('Top up is coming soon')),
+                onTap: _openWallet),
 
             _section('My music'),
             _row(Icons.favorite_border_rounded, 'Liked songs',
@@ -642,18 +686,18 @@ class _ProfileScreenState extends State<ProfileScreen>
                 onTap: () => _push(_ProfileFollowingScreen(uid: uid))),
             _row(Icons.event_outlined, 'Events'),
 
-            if (hasLibrary) ...[
+            if (isAnalytics && hasLibrary) ...[
               _section('My library'),
-              _row(Icons.mic_rounded, 'Studio', onTap: _openStudio),
-              _row(Icons.library_music_outlined, 'My library'),
               _row(Icons.sensors_rounded, 'Go live'),
-              _row(Icons.payments_outlined, 'Earnings & Withdraw'),
+              _row(Icons.payments_outlined, 'Earnings & Withdraw',
+                  onTap: _openWallet),
             ],
 
             _section('Wallet'),
-            _row(Icons.add_card_rounded, 'Top up'),
-            _row(Icons.send_rounded, 'Send Roots'),
-            _row(Icons.receipt_long_outlined, 'Transactions'),
+            _row(Icons.add_card_rounded, 'Top up', onTap: _openWallet),
+            _row(Icons.send_rounded, 'Send Roots', onTap: _openWallet),
+            _row(Icons.receipt_long_outlined, 'Transactions',
+                onTap: _openWallet),
 
             _section('Account'),
             _row(Icons.edit_outlined, 'Edit profile',
@@ -684,6 +728,181 @@ class _ProfileScreenState extends State<ProfileScreen>
         ),
       ),
     );
+  }
+
+  // ── Studio tab, top part (artists) ──────────────────────
+  Widget _studioHeader() {
+    final topInset = MediaQuery.of(context).padding.top;
+    if (_library == null) {
+      return SizedBox(
+          height: 220 + topInset,
+          child: Center(
+              child: _libLoaded
+                  ? const SizedBox.shrink()
+                  : const CircularProgressIndicator(
+                      color: WerColors.gold, strokeWidth: 2)));
+    }
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Stack(children: [
+        _libraryHero(),
+        // menu icon, top right: opens Analytics & settings
+        Positioned(
+          top: topInset + 6,
+          right: 6,
+          child: IconButton(
+            tooltip: 'Settings',
+            onPressed: _openAnalytics,
+            icon: const Icon(Icons.menu_rounded,
+                color: WerColors.warmWhite, size: 26),
+          ),
+        ),
+      ]),
+      const SizedBox(height: 8),
+      _row(Icons.account_balance_wallet_outlined, 'Roots Wallet',
+          subtitle: 'Top up · Send Roots · Transactions', onTap: _openWallet),
+      _followingAvatars(uid),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+        child: OutlinedButton(
+          onPressed: _openAnalytics,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(48),
+            side: const BorderSide(color: WerColors.gold),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          child: Text('Analytics & settings',
+              style: werBody(
+                  color: WerColors.gold,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14)),
+        ),
+      ),
+    ]);
+  }
+
+  // Row of round avatars: the artists this person follows
+  Widget _followingAvatars(String uid) {
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: FollowService.getFollowedArtists(uid),
+      builder: (context, snap) {
+        final artists = snap.data ?? [];
+        if (artists.isEmpty) return const SizedBox.shrink();
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+            child: Row(children: [
+              Expanded(
+                  child: Text('FOLLOWING',
+                      style: werBody(
+                          fontSize: 11,
+                          color: _sub,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.2))),
+              GestureDetector(
+                onTap: () => _push(_ProfileFollowingScreen(uid: uid)),
+                child: Text('See all',
+                    style: werBody(
+                        fontSize: 12,
+                        color: WerColors.gold,
+                        fontWeight: FontWeight.w600)),
+              ),
+            ]),
+          ),
+          SizedBox(
+            height: 54,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              itemCount: artists.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
+              itemBuilder: (_, i) {
+                final a = artists[i];
+                final name = (a['display_name'] as String?) ?? 'Artist';
+                final photo = a['photo_url'] as String?;
+                return GestureDetector(
+                  onTap: () => _push(_ProfileFollowingScreen(uid: uid)),
+                  child: Container(
+                    width: 54,
+                    height: 54,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: WerColors.charcoalCard,
+                      image: photo != null && photo.isNotEmpty
+                          ? DecorationImage(
+                              image: NetworkImage(photo), fit: BoxFit.cover)
+                          : null,
+                    ),
+                    child: (photo == null || photo.isEmpty)
+                        ? Center(
+                            child: Text(
+                                name.isNotEmpty ? name[0].toUpperCase() : 'W',
+                                style: werBody(
+                                    color: WerColors.warmWhite,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 18)))
+                        : null,
+                  ),
+                );
+              },
+            ),
+          ),
+        ]);
+      },
+    );
+  }
+
+  // ── Analytics numbers (artists) ─────────────────────────
+  Widget _analyticsBlock() {
+    Widget card(String value, String label) => Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            decoration: BoxDecoration(
+                color: WerColors.charcoalRaised,
+                borderRadius: BorderRadius.circular(14)),
+            child: Column(children: [
+              Text(value,
+                  style: werHeader(fontSize: 20, color: WerColors.warmWhite)),
+              const SizedBox(height: 2),
+              Text(label, style: werBody(fontSize: 11, color: _sub)),
+            ]),
+          ),
+        );
+    final top = [..._libRows]
+      ..sort((a, b) => ((b['plays'] ?? 0) as num).compareTo((a['plays'] ?? 0) as num));
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _section('Analytics'),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        child: Row(children: [
+          card('$_libSongs', 'Songs'),
+          const SizedBox(width: 8),
+          card('$_libPlays', 'Plays'),
+          const SizedBox(width: 8),
+          card('$_followersCount', 'Followers'),
+          const SizedBox(width: 8),
+          card('$_rootsBalance', 'Roots'),
+        ]),
+      ),
+      if (top.isNotEmpty) ...[
+        _section('Top songs'),
+        for (final r in top.take(5))
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
+            child: Row(children: [
+              Expanded(
+                  child: Text((r['title'] ?? 'Unknown').toString(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: werBody(
+                          fontSize: 14, color: WerColors.warmWhite))),
+              Text('${r['plays'] ?? 0} plays',
+                  style: werBody(fontSize: 12, color: _sub)),
+            ]),
+          ),
+      ],
+    ]);
   }
 
   // ── Listener header: name + username on the left, avatar on the right ──
@@ -825,7 +1044,7 @@ class _ProfileScreenState extends State<ProfileScreen>
         Positioned(
           top: topInset + 16,
           left: 20,
-          right: 20,
+          right: 64,
           child: Text(name,
               style: werHeader(fontSize: 28, color: WerColors.warmWhite)
                   .copyWith(shadows: const [
