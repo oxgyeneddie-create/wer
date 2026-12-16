@@ -13,6 +13,7 @@ import 'globals.dart';
 import 'supabase_service.dart';
 import 'wer_providers.dart';
 import 'favorites_service.dart';
+import 'artist_profile_screen.dart';
 
 // ─────────────────────────────────────────────
 // Global flag — hides mini player when full player is open
@@ -69,6 +70,8 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen>
   List<Map<String, dynamic>> _artistSongs = [];
   bool _loadingArtistSongs = false;
   String _lastLoadedUrl = '';
+  String? _artistLibraryId; // opens the artist's profile
+  String? _artistUserId;
 
   @override
   void initState() {
@@ -216,6 +219,8 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen>
     try {
       final current = await SongService.getSongByUrl(currentUrl);
       final libraryId = current?['library_id']?.toString();
+      _artistLibraryId = (libraryId != null && libraryId.isNotEmpty) ? libraryId : null;
+      _artistUserId = current?['user_id']?.toString();
       final songs = (libraryId != null && libraryId.isNotEmpty)
           ? await SongService.getSongsByLibrary(libraryId)
           : await SongService.getSongsByArtist(artist);
@@ -1414,7 +1419,11 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen>
               height: 1,
               color: Colors.white.withOpacity(0.08),
               margin: const EdgeInsets.only(bottom: 20)),
-          Row(children: [
+          GestureDetector(
+            onTap: () => openArtistProfile(context,
+                libraryId: _artistLibraryId, userId: _artistUserId),
+            behavior: HitTestBehavior.opaque,
+            child: Row(children: [
             const Icon(Icons.library_music_rounded,
                 color: WerColors.gold, size: 16),
             const SizedBox(width: 8),
@@ -1423,7 +1432,13 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen>
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
                     color: Colors.white)),
-          ]),
+            const Spacer(),
+            Text('View profile',
+                style: TextStyle(
+                    color: WerColors.gold.withOpacity(0.9), fontSize: 12)),
+            const Icon(Icons.chevron_right_rounded,
+                color: WerColors.gold, size: 18),
+          ])),
           const SizedBox(height: 14),
           if (_loadingArtistSongs)
             Column(

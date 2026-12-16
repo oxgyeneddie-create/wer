@@ -11,6 +11,7 @@ import 'draft_service.dart';
 import 'upload_wizard_screen.dart';
 import 'upload_manager.dart';
 import 'song_cleanup.dart';
+import 'schedule_service.dart';
 import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'globals.dart' show audioHandler;
 
@@ -277,6 +278,17 @@ class _StudioScreenState extends State<StudioScreen> {
 // ─────────────────────────────────────────────────────────────
 // DRAFTS SECTION — unfinished uploads saved on this phone
 // ─────────────────────────────────────────────────────────────
+// "Album · 8 songs · " (empty when the draft has no files yet)
+String _draftKind(Map<String, dynamic> d) {
+  final type = ((d['type'] as String?) ?? '').trim();
+  final n = ((d['tracks'] as List?) ?? const []).length;
+  final parts = <String>[
+    if (type.isNotEmpty) type,
+    if (n > 0) '$n ${n == 1 ? 'song' : 'songs'}',
+  ];
+  return parts.isEmpty ? '' : '${parts.join(' · ')} · ';
+}
+
 class _DraftsSection extends StatelessWidget {
   final List<Map<String, dynamic>> drafts;
   final bool isDark;
@@ -328,7 +340,7 @@ class _DraftsSection extends StatelessWidget {
                     style: TextStyle(
                         color: titleColor, fontWeight: FontWeight.w600)),
                 subtitle: Text(
-                    'Saved ${_ago((d['saved_at'] as int?) ?? 0)} · tap to continue',
+                    '${_draftKind(d)}Saved ${_ago((d['saved_at'] as int?) ?? 0)} · tap to continue',
                     style: TextStyle(color: subColor, fontSize: 11)),
                 trailing: IconButton(
                   icon: const Icon(Icons.delete_outline,
@@ -410,7 +422,12 @@ class _MyCatalogList extends StatelessWidget {
             final plays = song['plays'] ?? 0;
             final artist = (song['artist'] ?? '') as String;
             final genre = (song['genre'] ?? '') as String;
-            final subtitle = genre.isEmpty ? artist : '$artist · $genre';
+            final scheduledAt = ScheduleService.isScheduled(song)
+                ? ScheduleService.releaseAt(song)
+                : null;
+            final subtitle = scheduledAt != null
+                ? 'Scheduled · ${ScheduleService.label(scheduledAt)} (${ScheduleService.countdown(scheduledAt)})'
+                : (genre.isEmpty ? artist : '$artist · $genre');
 
             return Column(mainAxisSize: MainAxisSize.min, children: [
               InkWell(
@@ -446,7 +463,10 @@ class _MyCatalogList extends StatelessWidget {
                       overflow: TextOverflow.ellipsis),
                   const SizedBox(height: 2),
                   Text(subtitle,
-                      style: TextStyle(color: subColor, fontSize: 12),
+                      style: TextStyle(
+                          color:
+                              scheduledAt != null ? WerColors.gold : subColor,
+                          fontSize: 12),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis),
                   const SizedBox(height: 2),
@@ -465,7 +485,42 @@ class _MyCatalogList extends StatelessWidget {
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(16)),
                   onSelected: (value) async {
-                    if (value == 'delete') {
+                    if (value == 'reschedule') {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final picked = await ScheduleService.pickReleaseTime(
+                          context,
+                          initial: scheduledAt);
+                      if (picked != null) {
+                        try {
+                          await ScheduleService.setReleaseAt(
+                              songIds: [song['id']], when: picked);
+                          messenger.showSnackBar(SnackBar(
+                              content: Text(
+                                  'Now goes live ${ScheduleService.label(picked)}')));
+                        } catch (e) {
+                          messenger.showSnackBar(SnackBar(
+                              content: Text('Could not change the time: $e',
+                                  style: const TextStyle(
+                                      color: Color(0xFFFF0000),
+                                      fontWeight: FontWeight.w600))));
+                        }
+                      }
+                    } else if (value == 'now') {
+                      final messenger = ScaffoldMessenger.of(context);
+                      try {
+                        await ScheduleService.setReleaseAt(
+                            songIds: [song['id']], when: null);
+                        songsChanged.value++;
+                        messenger.showSnackBar(
+                            const SnackBar(content: Text('Song is live now')));
+                      } catch (e) {
+                        messenger.showSnackBar(SnackBar(
+                            content: Text('Could not release: $e',
+                                style: const TextStyle(
+                                    color: Color(0xFFFF0000),
+                                    fontWeight: FontWeight.w600))));
+                      }
+                    } else if (value == 'delete') {
                       final confirm = await showDialog<bool>(
                           context: context,
                           builder: (ctx) => AlertDialog(
@@ -518,6 +573,26 @@ class _MyCatalogList extends StatelessWidget {
                     }
                   },
                   itemBuilder: (_) => [
+                    if (scheduledAt != null) ...[
+                      const PopupMenuItem(
+                          value: 'reschedule',
+                          child: Row(children: [
+                            Icon(Icons.schedule_rounded,
+                                color: WerColors.gold, size: 20),
+                            SizedBox(width: 10),
+                            Text('Change release time',
+                                style: TextStyle(color: Colors.white)),
+                          ])),
+                      const PopupMenuItem(
+                          value: 'now',
+                          child: Row(children: [
+                            Icon(Icons.rocket_launch_outlined,
+                                color: WerColors.gold, size: 20),
+                            SizedBox(width: 10),
+                            Text('Release now',
+                                style: TextStyle(color: Colors.white)),
+                          ])),
+                    ],
                     const PopupMenuItem(
                         value: 'delete',
                         child: Row(children: [

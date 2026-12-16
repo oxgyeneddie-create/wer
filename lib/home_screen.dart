@@ -33,6 +33,8 @@ import 'banner_service.dart';
 import 'wer_providers.dart';
 import 'genre_screen.dart'; // 3a
 import 'profile_screen.dart'; // the Profile tab now lives in its own file
+import 'artist_profile_screen.dart';
+import 'mute_service.dart';
 import 'song_cleanup.dart'; // songsChanged: Home refreshes after a delete
 
 // ─────────────────────────────────────────────────────────────
@@ -199,6 +201,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         vsync: this, duration: const Duration(milliseconds: 300));
     loadWerTheme();
     BlockService.load();
+    MuteService.load();
     refreshArtistRole(); // decides Studio tab (artist) or Profile tab (listener)
   }
 
@@ -612,6 +615,7 @@ class _HomePageState extends State<HomePage>
     HapticFeedback.mediumImpact();
     await Future.delayed(const Duration(milliseconds: 800));
     await BlockService.load();
+    await MuteService.load();
     await _loadLiveGenres();
     if (mounted) setState(() => _refreshTick++);
   }
@@ -2020,7 +2024,10 @@ class _FollowedArtistsRow extends StatelessWidget {
               final name = (artist['display_name'] as String?) ?? 'Artist';
               final photoUrl = artist['photo_url'] as String?;
               return GestureDetector(
-                onTap: () => HapticFeedback.lightImpact(),
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  openArtistProfile(context, userId: artist['id']?.toString());
+                },
                 child: Container(
                   margin: const EdgeInsets.only(right: 16),
                   child: Column(children: [
@@ -2304,6 +2311,7 @@ class _FollowingListScreen extends StatelessWidget {
                 leading: Container(width: 46, height: 46, decoration: BoxDecoration(shape: BoxShape.circle, gradient: const LinearGradient(colors: [WerColors.goldLight, WerColors.purple]), image: photo != null ? DecorationImage(image: NetworkImage(photo), fit: BoxFit.cover) : null), child: photo == null ? Center(child: Text(name.isNotEmpty ? name[0].toUpperCase() : 'W', style: werBody(color: Colors.black, fontWeight: FontWeight.w800, fontSize: 16))) : null),
                 title: Text(name, style: werBody(color: tc, fontWeight: FontWeight.w600)),
                 subtitle: Text('Artist', style: werBody(color: sc, fontSize: 12)),
+                onTap: () => openArtistProfile(context, userId: a['id']?.toString()),
               );
             },
           );

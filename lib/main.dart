@@ -11,6 +11,7 @@ import 'theme.dart';
 import 'supabase_service.dart';
 import 'wer_providers.dart';
 import 'notification_prefs.dart';
+import 'mute_service.dart';
 
 // ─────────────────────────────────────────────────────────────
 // LOCAL NOTIFICATIONS SETUP
@@ -52,6 +53,8 @@ Future<void> _showLocalNotification(RemoteMessage message) async {
   if (notification == null) return;
   // Respect the user's Notifications settings (type comes from data.type)
   if (!await NotificationPrefs.allows(message.data['type']?.toString())) return;
+  // Muted artist: no alert (the sender includes data.artist_id)
+  if (await MuteService.isMutedOnPhone(message.data['artist_id']?.toString())) return;
 
   const androidDetails = AndroidNotificationDetails(
     'wer_high_importance',

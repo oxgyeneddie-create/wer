@@ -25,6 +25,9 @@ import 'favourites_screen.dart';
 import 'notifications_screen.dart';
 import 'roots_wallet_screen.dart';
 import 'app_role.dart';
+import 'edit_studio_screen.dart';
+import 'artists_screen.dart';
+import 'neon_button.dart';
 import 'home_screen.dart' show HomeScreen, werHeader, werBody;
 
 // ─────────────────────────────────────────────────────────────
@@ -83,6 +86,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   int _favCount = 0;
   List<SavedAccount> _savedAccounts = [];
 
+  Future<List<Map<String, dynamic>>>? _followedFuture;
   Map<String, dynamic>? _library; // set once the user has opened a library
   bool _libLoaded = false;
   int _libSongs = 0;
@@ -421,6 +425,43 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
   }
 
+  // Artists: pen icon opens the edit screen (cover, photo, bio)
+  Future<void> _openEditStudio() async {
+    final lib = _library;
+    if (lib == null) return;
+    HapticFeedback.lightImpact();
+    final saved = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+            builder: (_) =>
+                EditStudioScreen(library: lib, fallbackPhotoUrl: _photoUrl)));
+    if (saved == true && mounted) {
+      _loadUserData();
+      await _loadLibrary();
+      _toast('Profile updated', color: _ok);
+    }
+  }
+
+  // Following: open the artists list, then refresh the row when back
+  Future<void> _openArtists() async {
+    HapticFeedback.lightImpact();
+    await Navigator.push(
+        context, MaterialPageRoute(builder: (_) => const ArtistsScreen()));
+    if (mounted) setState(() => _followedFuture = null);
+  }
+
+  Future<void> _openArtistSongs(Map<String, dynamic> a) async {
+    final name = (a['display_name'] as String?) ?? 'Artist';
+    await Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => ArtistSongsScreen(
+                artistId: a['id'].toString(),
+                name: name,
+                photoUrl: a['photo_url'] as String?)));
+    if (mounted) setState(() => _followedFuture = null);
+  }
+
   // Artists: all settings live inside Analytics
   void _openAnalytics() {
     HapticFeedback.lightImpact();
@@ -746,15 +787,15 @@ class _ProfileScreenState extends State<ProfileScreen>
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Stack(children: [
         _libraryHero(),
-        // menu icon, top right: opens Analytics & settings
+        // pen icon, top right: edit name, photo and cover
         Positioned(
           top: topInset + 6,
           right: 6,
           child: IconButton(
-            tooltip: 'Settings',
-            onPressed: _openAnalytics,
-            icon: const Icon(Icons.menu_rounded,
-                color: WerColors.warmWhite, size: 26),
+            tooltip: 'Edit profile',
+            onPressed: _openEditStudio,
+            icon: const Icon(Icons.edit_outlined,
+                color: WerColors.warmWhite, size: 24),
           ),
         ),
       ]),
@@ -763,35 +804,65 @@ class _ProfileScreenState extends State<ProfileScreen>
           subtitle: 'Top up · Send Roots · Transactions', onTap: _openWallet),
       _followingAvatars(uid),
       Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-        child: OutlinedButton(
-          onPressed: _openAnalytics,
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size.fromHeight(48),
-            side: const BorderSide(color: WerColors.gold),
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-          child: Text('Analytics & settings',
-              style: werBody(
-                  color: WerColors.gold,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 14)),
-        ),
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+        child: NeonButton(
+            label: 'Analytics & settings',
+            icon: Icons.show_chart_rounded,
+            onTap: _openAnalytics),
       ),
     ]);
   }
 
-  // Row of round avatars: the artists this person follows
+  // Row of round avatars: the artists this person follows.
+  // Scrolls sideways. With nobody followed it invites you to start.
   Widget _followingAvatars(String uid) {
+    _followedFuture ??= FollowService.getFollowedArtists(uid);
     return FutureBuilder<List<Map<String, dynamic>>>(
-      future: FollowService.getFollowedArtists(uid),
+      future: _followedFuture,
       builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
+          return const SizedBox(height: 24);
+        }
         final artists = snap.data ?? [];
-        if (artists.isEmpty) return const SizedBox.shrink();
+        if (artists.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: _openArtists,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                decoration: BoxDecoration(
+                  color: WerColors.charcoalRaised,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(children: [
+                  const Icon(Icons.person_add_alt_1_rounded,
+                      color: _sub, size: 22),
+                  const SizedBox(width: 14),
+                  Expanded(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        Text("You're following 0",
+                            style: werBody(
+                                fontSize: 14,
+                                color: WerColors.warmWhite,
+                                fontWeight: FontWeight.w600)),
+                        Text('Start following artists',
+                            style: werBody(fontSize: 12, color: _sub)),
+                      ])),
+                  const Icon(Icons.chevron_right_rounded,
+                      color: Colors.white38, size: 20),
+                ]),
+              ),
+            ),
+          );
+        }
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
             child: Row(children: [
               Expanded(
                   child: Text('FOLLOWING',
@@ -811,38 +882,76 @@ class _ProfileScreenState extends State<ProfileScreen>
             ]),
           ),
           SizedBox(
-            height: 54,
+            height: 82,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
               padding: const EdgeInsets.symmetric(horizontal: 20),
-              itemCount: artists.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 12),
+              itemCount: artists.length + 1,
+              separatorBuilder: (_, __) => const SizedBox(width: 14),
               itemBuilder: (_, i) {
+                if (i == artists.length) {
+                  return GestureDetector(
+                    onTap: _openArtists,
+                    child: SizedBox(
+                      width: 56,
+                      child: Column(children: [
+                        Container(
+                          width: 54,
+                          height: 54,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white24),
+                          ),
+                          child: const Icon(Icons.add_rounded,
+                              color: WerColors.warmWhite, size: 24),
+                        ),
+                        const SizedBox(height: 4),
+                        Text('Find',
+                            style: werBody(fontSize: 11, color: _sub)),
+                      ]),
+                    ),
+                  );
+                }
                 final a = artists[i];
                 final name = (a['display_name'] as String?) ?? 'Artist';
                 final photo = a['photo_url'] as String?;
                 return GestureDetector(
-                  onTap: () => _push(_ProfileFollowingScreen(uid: uid)),
-                  child: Container(
-                    width: 54,
-                    height: 54,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: WerColors.charcoalCard,
-                      image: photo != null && photo.isNotEmpty
-                          ? DecorationImage(
-                              image: NetworkImage(photo), fit: BoxFit.cover)
-                          : null,
-                    ),
-                    child: (photo == null || photo.isEmpty)
-                        ? Center(
-                            child: Text(
-                                name.isNotEmpty ? name[0].toUpperCase() : 'W',
-                                style: werBody(
-                                    color: WerColors.warmWhite,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 18)))
-                        : null,
+                  onTap: () => _openArtistSongs(a),
+                  child: SizedBox(
+                    width: 56,
+                    child: Column(children: [
+                      Container(
+                        width: 54,
+                        height: 54,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: WerColors.charcoalCard,
+                          image: photo != null && photo.isNotEmpty
+                              ? DecorationImage(
+                                  image: NetworkImage(photo),
+                                  fit: BoxFit.cover)
+                              : null,
+                        ),
+                        child: (photo == null || photo.isEmpty)
+                            ? Center(
+                                child: Text(
+                                    name.isNotEmpty
+                                        ? name[0].toUpperCase()
+                                        : 'W',
+                                    style: werBody(
+                                        color: WerColors.warmWhite,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 18)))
+                            : null,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: werBody(fontSize: 11, color: _sub)),
+                    ]),
                   ),
                 );
               },
@@ -1379,8 +1488,28 @@ class _ProfileFollowingScreen extends StatelessWidget {
           final artists = snap.data ?? [];
           if (artists.isEmpty) {
             return Center(
-                child: Text("You're not following anyone yet",
-                    style: werBody(color: _sub)));
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text("You're following 0", style: werBody(color: _sub)),
+              const SizedBox(height: 14),
+              GestureDetector(
+                onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const ArtistsScreen())),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                  decoration: BoxDecoration(
+                      color: WerColors.warmWhite,
+                      borderRadius: BorderRadius.circular(24)),
+                  child: Text('Start following',
+                      style: werBody(
+                          color: WerColors.charcoal,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13)),
+                ),
+              ),
+            ]));
           }
           return ListView.builder(
             itemCount: artists.length,
@@ -1389,6 +1518,13 @@ class _ProfileFollowingScreen extends StatelessWidget {
               final name = (a['display_name'] as String?) ?? 'Artist';
               final photo = a['photo_url'] as String?;
               return ListTile(
+                onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => ArtistSongsScreen(
+                            artistId: a['id'].toString(),
+                            name: name,
+                            photoUrl: photo))),
                 leading: Container(
                     width: 46,
                     height: 46,

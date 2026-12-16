@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'schedule_service.dart';
+import 'mute_service.dart';
 
 // ─────────────────────────────────────────────────────────────
 // CONFIG
@@ -369,8 +371,14 @@ class BlockService {
   static Set<String> get blockedIds => _blocked;
 
   /// Used to hide songs of blocked artists
+  /// Also hides songs that are scheduled for later (the owner still sees them).
   static bool allows(Map<String, dynamic> song) =>
-      !_blocked.contains(song['user_id']);
+      !_blocked.contains(song['user_id']) &&
+      (ScheduleService.isLive(song) || song['user_id'] == _uid);
+
+  /// For Home suggestion rows: also leaves out muted artists.
+  static bool feedAllows(Map<String, dynamic> song) =>
+      allows(song) && MuteService.allows(song);
 
   static Future<void> load() async {
     if (_uid == null) {
@@ -464,6 +472,7 @@ class SongService {
     int compressedSizeKB = 0,
     String? preUploadedAudioUrl,
     String? preUploadedCoverUrl,
+    DateTime? releaseAt, // null = live now
   }) async {
     if (_uid == null) return null;
     try {
@@ -532,6 +541,8 @@ class SongService {
         'compressed':         compressedSizeKB > 0,
         'plays':              0,
         'likes':              0,
+        if (releaseAt != null)
+          'release_at': releaseAt.toUtc().toIso8601String(),
       }).select().single();
 
       print('uploadSong → insert OK, id: ${res['id']}');
@@ -545,7 +556,11 @@ class SongService {
     return _db
         .from('songs')
         .stream(primaryKey: ['id'])
-        .order('created_at', ascending: false);
+        .order('created_at', ascending: false)
+        .map((rows) => rows
+            .where((r) =>
+                ScheduleService.isLive(r) || r['user_id'] == _uid)
+            .toList());
   }
 
   static Stream<List<Map<String, dynamic>>> streamTrending({int limit = 10}) {
@@ -554,7 +569,7 @@ class SongService {
         .stream(primaryKey: ['id'])
         .order('plays', ascending: false)
         .limit(limit)
-        .map((rows) => rows.where(BlockService.allows).toList());
+        .map((rows) => rows.where(BlockService.feedAllows).toList());
   }
 
   static Future<List<Map<String, dynamic>>> getTrending({int limit = 10}) async {
@@ -564,18 +579,21 @@ class SongService {
         .order('plays', ascending: false)
         .limit(limit);
     return List<Map<String, dynamic>>.from(res)
-        .where(BlockService.allows)
+        .where(BlockService.feedAllows)
         .toList();
   }
 
   static Future<Map<String, dynamic>?> getTopSong() async {
     try {
-      return await _db
+      final res = await _db
           .from('songs')
           .select()
           .order('plays', ascending: false)
-          .limit(1)
-          .maybeSingle();
+          .limit(15);
+      for (final r in List<Map<String, dynamic>>.from(res as List)) {
+        if (BlockService.feedAllows(r)) return r;
+      }
+      return null;
     } catch (e) {
       print('getTopSong error: $e');
       return null;
@@ -606,7 +624,9 @@ class SongService {
         .eq('artist', artist)
         .order('plays', ascending: false)
         .limit(20);
-    return List<Map<String, dynamic>>.from(res);
+    return List<Map<String, dynamic>>.from(res)
+        .where(BlockService.allows)
+        .toList();
   }
 
   static Future<Map<String, dynamic>?> getSongByUrl(String url) async {
@@ -766,7 +786,21 @@ class SongService {
         .stream(primaryKey: ['id'])
         .order('created_at', ascending: false)
         .limit(limit)
-        .map((rows) => rows.where((r) => r['url'] != null && r['url'] != '' && BlockService.allows(r)).toList());
+        .map((rows) {
+          final list = rows
+              .where((r) =>
+                  r['url'] != null &&
+                  r['url'] != '' &&
+                  BlockService.feedAllows(r))
+              .toList();
+          // A scheduled song counts as new from the moment it goes live
+          DateTime when(Map<String, dynamic> r) =>
+              ScheduleService.releaseAt(r) ??
+              DateTime.tryParse('${r['created_at']}')?.toLocal() ??
+              DateTime(2000);
+          list.sort((a, b) => when(b).compareTo(when(a)));
+          return list;
+        });
   }
 
   static Stream<List<Map<String, dynamic>>> streamByGenre({required String genre, int limit = 10}) {
@@ -776,7 +810,7 @@ class SongService {
         .eq('genre', genre)
         .order('plays', ascending: false)
         .limit(limit)
-        .map((rows) => rows.where((r) => r['url'] != null && r['url'] != '' && BlockService.allows(r)).toList());
+        .map((rows) => rows.where((r) => r['url'] != null && r['url'] != '' && BlockService.feedAllows(r)).toList());
   }
 
   static Stream<List<Map<String, dynamic>>> streamByRegion({
@@ -791,7 +825,7 @@ class SongService {
           .order('plays', ascending: false)
           .limit(limit)
           .map((rows) => rows
-              .where((r) => r['url'] != null && r['url'] != '' && BlockService.allows(r))
+              .where((r) => r['url'] != null && r['url'] != '' && BlockService.feedAllows(r))
               .toList());
     }
     return _db
@@ -800,7 +834,7 @@ class SongService {
         .order('plays', ascending: false)
         .limit(limit)
         .map((rows) =>
-            rows.where((r) => r['url'] != null && r['url'] != '' && BlockService.allows(r)).toList());
+            rows.where((r) => r['url'] != null && r['url'] != '' && BlockService.feedAllows(r)).toList());
   }
 }
 
@@ -1337,7 +1371,7 @@ class RecommendationService {
         'p_limit':   limit,
       });
       final rows = (res as List).cast<Map<String, dynamic>>();
-      return rows.where((r) => r['url'] != null && r['url'] != '' && BlockService.allows(r)).toList();
+      return rows.where((r) => r['url'] != null && r['url'] != '' && BlockService.feedAllows(r)).toList();
     } catch (e) {
       print('streamForYou error: $e');
       try {

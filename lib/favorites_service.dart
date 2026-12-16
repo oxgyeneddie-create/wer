@@ -71,6 +71,7 @@ class FavoritesService {
         'songId': item.extras?['songId'] ?? item.extras?['songDocId'],
         'genre': item.extras?['genre'],
         'mood': item.extras?['mood'],
+        'savedAt': DateTime.now().toIso8601String(),
       });
     }
     ids.value = _songs.map((s) => s['id'].toString()).toSet();

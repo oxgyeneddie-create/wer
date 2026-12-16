@@ -14,6 +14,7 @@ import 'globals.dart' show audioHandler;
 import 'library_service.dart';
 import 'release_service.dart';
 import 'draft_service.dart';
+import 'schedule_service.dart';
 import 'upload_manager.dart';
 
 // One song inside an upload (a single has one, an album/EP has many)
@@ -129,6 +130,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
 
   // ── Step 5: review ───────────────────────────────────────
   bool _termsAccepted = false;
+  DateTime? _releaseAt; // null = go live right after upload
 
   static const _genres = [
     'Afrobeats', 'Bongo Flava', 'Dancehall', 'Gospel', 'Hip Hop',
@@ -316,6 +318,11 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
       }
     }
     _step = _tracks.isEmpty ? 0 : math.min((d['step'] as int?) ?? 0, 3);
+    final ra = d['release_at'] as int?;
+    if (ra != null) {
+      final when = DateTime.fromMillisecondsSinceEpoch(ra);
+      if (when.isAfter(DateTime.now())) _releaseAt = when;
+    }
   }
 
   bool get _hasProgress =>
@@ -367,6 +374,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
       'featured': _featured,
       'tracks': tracks,
       'cover_path': coverPath,
+      'release_at': _releaseAt?.millisecondsSinceEpoch,
       'step': math.min(_step, 3),
     });
   }
@@ -628,6 +636,12 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
       _snack('Another upload is still running. Please wait for it to finish.');
       return;
     }
+    if (_releaseAt != null &&
+        _releaseAt!.isBefore(DateTime.now().add(const Duration(minutes: 2)))) {
+      setState(() => _releaseAt = null);
+      _snack('The release time has passed, so it will go live right after upload. Pick a new time if you still want to schedule it.');
+      return;
+    }
     _stopPreview();
 
     final collabNames = _featured
@@ -658,6 +672,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
       collaboratorNames: collabNames,
       collaboratorIds: collabIds,
       cover: _cover,
+      releaseAt: _releaseAt,
       tracks: _tracks
           .map((t) => UploadTrack(
               audio: t.audio,
@@ -826,7 +841,9 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
                     : goldButtonDecoration(radius: 30),
                 child: Center(
                     child: Text(
-                  _step == 4 ? 'Upload now' : 'Next →',
+                  _step == 4
+                      ? (_releaseAt != null ? 'Upload & schedule' : 'Upload now')
+                      : 'Next →',
                   style: TextStyle(
                       color: lastLocked ? Colors.grey : Colors.black,
                       fontWeight: FontWeight.bold,
@@ -1436,6 +1453,31 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
   // ═════════════════════════════════════════════════════════
   // STEP 5 — REVIEW & TERMS
   // ═════════════════════════════════════════════════════════
+  Widget _releaseChoice(String label, bool on, bool isDark, Color text,
+      VoidCallback onTap) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.lightImpact();
+        onTap();
+      },
+      child: Container(
+        height: 46,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: on ? WerColors.gold.withOpacity(0.18) : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+              color: on ? WerColors.gold : Colors.white.withOpacity(0.2)),
+        ),
+        child: Text(label,
+            style: TextStyle(
+                color: on ? WerColors.gold : text,
+                fontWeight: FontWeight.w700,
+                fontSize: 14)),
+      ),
+    );
+  }
+
   Widget _stepReview(bool isDark, Color text, Color sub) {
     final title = _isRelease
         ? _releaseTitle.text.trim()
@@ -1491,9 +1533,52 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
                     _featured.map((a) => a['stage_name']).join(', ')),
               row('Genre', _genre),
               row('Access', 'Free to stream'),
+              row('Release',
+                  _releaseAt == null
+                      ? 'Right after upload'
+                      : ScheduleService.label(_releaseAt!)),
             ])),
           ]),
         ),
+        const SizedBox(height: 20),
+        _label('When should it go live?', text),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(child: _releaseChoice('Right away', _releaseAt == null, isDark, text, () {
+            setState(() => _releaseAt = null);
+          })),
+          const SizedBox(width: 10),
+          Expanded(child: _releaseChoice('Schedule', _releaseAt != null, isDark, text, () async {
+            final picked = await ScheduleService.pickReleaseTime(context,
+                initial: _releaseAt);
+            if (picked != null && mounted) setState(() => _releaseAt = picked);
+          })),
+        ]),
+        if (_releaseAt != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: _boxDeco(isDark, false),
+            child: Row(children: [
+              const Icon(Icons.schedule_rounded, color: WerColors.gold, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: Text(
+                      'Goes live ${ScheduleService.label(_releaseAt!)}. Until then only you can see it.',
+                      style: TextStyle(color: text, fontSize: 12.5, height: 1.4))),
+              GestureDetector(
+                onTap: () async {
+                  final picked = await ScheduleService.pickReleaseTime(context,
+                      initial: _releaseAt);
+                  if (picked != null && mounted) setState(() => _releaseAt = picked);
+                },
+                child: const Text('Change',
+                    style: TextStyle(
+                        color: WerColors.gold, fontWeight: FontWeight.w700, fontSize: 12.5)),
+              ),
+            ]),
+          ),
+        ],
         const SizedBox(height: 20),
         _label('Terms & Conditions', text),
         const SizedBox(height: 8),

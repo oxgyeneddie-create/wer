@@ -42,6 +42,7 @@ class UploadJob {
   final List<String> collaboratorIds;
   final File? cover;
   final List<UploadTrack> tracks;
+  final DateTime? releaseAt; // null = live now
 
   UploadJob({
     required this.draftId,
@@ -64,6 +65,7 @@ class UploadJob {
     required this.collaboratorIds,
     required this.cover,
     required this.tracks,
+    this.releaseAt,
   });
 
   bool get isRelease => type == 'Album' || type == 'EP';
@@ -224,6 +226,7 @@ class UploadManager extends ChangeNotifier {
           compressedSizeKB: prep.$3,
           preUploadedAudioUrl: audioUrl,
           preUploadedCoverUrl: imageUrl,
+          releaseAt: job.releaseAt,
         );
         if (row == null) throw Exception('Could not save the song.');
 
@@ -251,9 +254,13 @@ class UploadManager extends ChangeNotifier {
       completedCount++;
       _removeBadge();
       _showMessage(
-          job.isRelease
-              ? '${job.type} uploaded successfully'
-              : 'Song uploaded successfully',
+          job.releaseAt != null
+              ? (job.isRelease
+                  ? '${job.type} scheduled'
+                  : 'Song scheduled')
+              : (job.isRelease
+                  ? '${job.type} uploaded successfully'
+                  : 'Song uploaded successfully'),
           ok: true);
       notifyListeners();
     } catch (e) {
