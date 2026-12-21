@@ -12,6 +12,7 @@ import 'app_role.dart';
 import 'favorites_service.dart';
 import 'library_register_screen.dart';
 import 'song_card.dart';
+import 'profile_screen.dart' show SongsListBody, loadLikedSongs, loadPlayHistory;
 import 'home_screen.dart' show werHeader, werBody;
 
 // ─────────────────────────────────────────────────────────────
@@ -40,7 +41,7 @@ class SongItem {
 // and Offline (songs bought with Roots, later). Song cards sit
 // two per row and are grouped by month.
 // ─────────────────────────────────────────────────────────────
-enum _LibTab { phone, favourites, offline }
+enum _LibTab { phone, favourites, offline, liked, history }
 
 const Color _sub = Color(0xFFA39E94);
 
@@ -710,6 +711,8 @@ class _MusicScreenState extends State<MusicScreen>
                     count: FavoritesService.ids.value.length),
                 _chip('Offline', _LibTab.offline,
                     count: _boughtSongs.length),
+                _chip('Liked', _LibTab.liked),
+                _chip('History', _LibTab.history),
               ]),
             ),
           ),
@@ -727,6 +730,16 @@ class _MusicScreenState extends State<MusicScreen>
                     return _favouritesSection(playingId);
                   case _LibTab.offline:
                     return _offlineSection(playingId);
+                  case _LibTab.liked:
+                    return SongsListBody(
+                        key: const ValueKey('lib-liked'),
+                        emptyText: 'Songs you like will show here',
+                        loader: loadLikedSongs);
+                  case _LibTab.history:
+                    return SongsListBody(
+                        key: const ValueKey('lib-history'),
+                        emptyText: 'Songs you play will show here',
+                        loader: loadPlayHistory);
                 }
               },
             ),

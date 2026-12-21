@@ -13,6 +13,8 @@ import 'upload_manager.dart';
 import 'song_cleanup.dart';
 import 'schedule_service.dart';
 import 'package:audio_service/audio_service.dart' show MediaItem;
+import 'package:just_audio/just_audio.dart' show AudioPlayer;
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 import 'globals.dart' show audioHandler;
 
 String _ago(int ms) {
@@ -31,7 +33,9 @@ class StudioScreen extends StatefulWidget {
   // Shown at the top of the scrolling page (artist profile: cover, photo,
   // stats, Roots wallet, Following, Analytics button)
   final Widget? header;
-  const StudioScreen({super.key, this.header});
+  // Shown after My Catalog (the green Settings card)
+  final Widget? footer;
+  const StudioScreen({super.key, this.header, this.footer});
   @override
   State<StudioScreen> createState() => _StudioScreenState();
 }
@@ -232,11 +236,23 @@ class _StudioScreenState extends State<StudioScreen> {
             // ── My Catalog title ─────────────────────────────
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-              child: Text('My Catalog',
-                  style: GoogleFonts.manrope(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: WerColors.warmWhite)),
+              child: Row(children: [
+                Expanded(
+                  child: Text('My Catalog',
+                      style: GoogleFonts.manrope(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: WerColors.warmWhite)),
+                ),
+                GestureDetector(
+                  onTap: () => _openUpload(),
+                  child: Text('Upload',
+                      style: GoogleFonts.manrope(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: WerColors.beige)),
+                ),
+              ]),
             ),
             if (_drafts.isNotEmpty)
               _DraftsSection(
@@ -245,6 +261,7 @@ class _StudioScreenState extends State<StudioScreen> {
                   onOpen: (d) => _openUpload(draft: d),
                   onDelete: _deleteDraft),
             _MyCatalogList(isDark: isDark, shrink: true),
+            if (widget.footer != null) widget.footer!,
           ],
         ),
 
@@ -359,19 +376,72 @@ class _DraftsSection extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────
 // MY CATALOG — modern list (cover, title, artist, stats, menu)
 // ─────────────────────────────────────────────────────────────
-class _MyCatalogList extends StatelessWidget {
+class _MyCatalogList extends StatefulWidget {
   final bool isDark;
-  // true = sits inside another scrolling page (does not scroll on its own)
+  // kept for the old call; the grid always sits inside the page scroll
   final bool shrink;
   const _MyCatalogList({required this.isDark, this.shrink = false});
 
   @override
+  State<_MyCatalogList> createState() => _MyCatalogListState();
+}
+
+class _MyCatalogListState extends State<_MyCatalogList> {
+  // Songs uploaded before durations were saved get theirs read once,
+  // in the background, and stored (songs.duration_seconds)
+  static final Set<dynamic> _probed = {};
+  bool _probing = false;
+  late final Stream<List<Map<String, dynamic>>> _stream =
+      SongService.streamMySongs();
+
+  static const _red = Color(0xFFFF0000);
+
+  String _fmtDur(int s) =>
+      '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+
+  void _maybeProbe(List<Map<String, dynamic>> songs) {
+    if (_probing) return;
+    final todo = songs
+        .where((s) =>
+            s['duration_seconds'] == null &&
+            (s['url'] ?? '').toString().isNotEmpty &&
+            !_probed.contains(s['id']))
+        .take(20)
+        .toList();
+    if (todo.isEmpty) return;
+    _probing = true;
+    () async {
+      final player = AudioPlayer(
+          handleInterruptions: false, handleAudioSessionActivation: false);
+      try {
+        for (final s in todo) {
+          _probed.add(s['id']);
+          try {
+            final d = await player
+                .setUrl(s['url'].toString())
+                .timeout(const Duration(seconds: 15));
+            if (d != null) {
+              await Supabase.instance.client
+                  .from('songs')
+                  .update({'duration_seconds': d.inSeconds}).eq('id', s['id']);
+            }
+          } catch (_) {}
+        }
+      } finally {
+        await player.dispose();
+        _probing = false;
+      }
+    }();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final isDark = widget.isDark;
     final titleColor = isDark ? WerColors.darkText : WerColors.lightText;
     final subColor = isDark ? WerColors.darkTextSub : Colors.black54;
 
     return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: SongService.streamMySongs(),
+      stream: _stream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Padding(
@@ -384,239 +454,292 @@ class _MyCatalogList extends StatelessWidget {
           return Padding(
               padding: const EdgeInsets.symmetric(vertical: 40),
               child: Center(
-              child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                Icon(Icons.music_off,
-                    color: WerColors.gold.withOpacity(0.5), size: 70),
-                const SizedBox(height: 16),
-                Text('No songs uploaded yet',
-                    style: TextStyle(
-                        color: isDark ? Colors.white70 : Colors.black87,
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                Text('Tap + to share your music! 🎵',
-                    style: TextStyle(color: subColor)),
-              ])));
+                  child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                    Icon(Icons.music_off,
+                        color: WerColors.gold.withOpacity(0.5), size: 70),
+                    const SizedBox(height: 16),
+                    Text('No songs uploaded yet',
+                        style: TextStyle(
+                            color: isDark ? Colors.white70 : Colors.black87,
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    Text('Tap + to share your music',
+                        style: TextStyle(color: subColor)),
+                  ])));
         }
-        return ListView.builder(
-          shrinkWrap: shrink,
-          physics: shrink ? const NeverScrollableScrollPhysics() : null,
-          padding: EdgeInsets.only(bottom: shrink ? 0 : 200),
-          itemCount: songs.length + 1,
-          itemBuilder: (context, index) {
-            // First row: song count
-            if (index == 0) {
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                child: Text(
-                    '${songs.length} ${songs.length == 1 ? 'song' : 'songs'}',
-                    style: TextStyle(
-                        color: subColor,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600)),
-              );
-            }
-            final song = songs[index - 1];
-            final plays = song['plays'] ?? 0;
-            final artist = (song['artist'] ?? '') as String;
-            final genre = (song['genre'] ?? '') as String;
-            final scheduledAt = ScheduleService.isScheduled(song)
-                ? ScheduleService.releaseAt(song)
-                : null;
-            final subtitle = scheduledAt != null
-                ? 'Scheduled · ${ScheduleService.label(scheduledAt)} (${ScheduleService.countdown(scheduledAt)})'
-                : (genre.isEmpty ? artist : '$artist · $genre');
-
-            return Column(mainAxisSize: MainAxisSize.min, children: [
-              InkWell(
-              onTap: () => _play(songs, index - 1),
-              child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              child: Row(children: [
-                // Cover
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: song['cover_url'] != null
-                      ? CachedNetworkImage(
-                          imageUrl: song['cover_url'],
-                          width: 56,
-                          height: 56,
-                          fit: BoxFit.cover,
-                          errorWidget: (_, __, ___) => _defaultCover())
-                      : _defaultCover(),
-                ),
-                const SizedBox(width: 12),
-
-                // Title + artist · genre + plays
-                Expanded(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                  Text(song['title'] ?? 'Unknown',
-                      style: TextStyle(
-                          color: titleColor,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 15),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis),
-                  const SizedBox(height: 2),
-                  Text(subtitle,
-                      style: TextStyle(
-                          color:
-                              scheduledAt != null ? WerColors.gold : subColor,
-                          fontSize: 12),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis),
-                  const SizedBox(height: 2),
-                  Row(children: [
-                    Icon(Icons.play_arrow_rounded, color: subColor, size: 14),
-                    const SizedBox(width: 2),
-                    Text('$plays',
-                        style: TextStyle(color: subColor, fontSize: 11)),
-                  ]),
-                ])),
-
-                // 3-dot menu
-                PopupMenuButton<String>(
-                  icon: Icon(Icons.more_vert, color: subColor),
-                  color: WerColors.darkBg2,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16)),
-                  onSelected: (value) async {
-                    if (value == 'reschedule') {
-                      final messenger = ScaffoldMessenger.of(context);
-                      final picked = await ScheduleService.pickReleaseTime(
-                          context,
-                          initial: scheduledAt);
-                      if (picked != null) {
-                        try {
-                          await ScheduleService.setReleaseAt(
-                              songIds: [song['id']], when: picked);
-                          messenger.showSnackBar(SnackBar(
-                              content: Text(
-                                  'Now goes live ${ScheduleService.label(picked)}')));
-                        } catch (e) {
-                          messenger.showSnackBar(SnackBar(
-                              content: Text('Could not change the time: $e',
-                                  style: const TextStyle(
-                                      color: Color(0xFFFF0000),
-                                      fontWeight: FontWeight.w600))));
-                        }
-                      }
-                    } else if (value == 'now') {
-                      final messenger = ScaffoldMessenger.of(context);
-                      try {
-                        await ScheduleService.setReleaseAt(
-                            songIds: [song['id']], when: null);
-                        songsChanged.value++;
-                        messenger.showSnackBar(
-                            const SnackBar(content: Text('Song is live now')));
-                      } catch (e) {
-                        messenger.showSnackBar(SnackBar(
-                            content: Text('Could not release: $e',
-                                style: const TextStyle(
-                                    color: Color(0xFFFF0000),
-                                    fontWeight: FontWeight.w600))));
-                      }
-                    } else if (value == 'delete') {
-                      final confirm = await showDialog<bool>(
-                          context: context,
-                          builder: (ctx) => AlertDialog(
-                                backgroundColor: WerColors.darkBg2,
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(20)),
-                                title: const Text('Delete Song',
-                                    style: TextStyle(color: WerColors.gold)),
-                                content: const Text(
-                                    'Are you sure? This cannot be undone.',
-                                    style: TextStyle(color: Colors.white70)),
-                                actions: [
-                                  TextButton(
-                                      onPressed: () =>
-                                          Navigator.pop(ctx, false),
-                                      child: const Text('Cancel',
-                                          style: TextStyle(
-                                              color: WerColors.darkTextSub))),
-                                  ElevatedButton(
-                                      onPressed: () =>
-                                          Navigator.pop(ctx, true),
-                                      style: ElevatedButton.styleFrom(
-                                          backgroundColor: Colors.red,
-                                          shape: RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(20))),
-                                      child: const Text('Delete',
-                                          style: TextStyle(
-                                              color: Colors.white))),
-                                ],
-                              ));
-                      if (confirm == true) {
-                        final messenger = ScaffoldMessenger.of(context);
-                        try {
-                          await deleteSongEverywhere(song['id'],
-                              (song['url'] ?? '').toString(), song['cover_url']);
-                        } catch (e) {
-                          messenger.showSnackBar(SnackBar(
-                            content: Text('Could not delete: $e',
-                                style: const TextStyle(
-                                    color: Color(0xFFFF0000),
-                                    fontWeight: FontWeight.w600)),
-                            backgroundColor: WerColors.darkBg2,
-                            behavior: SnackBarBehavior.floating,
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12)),
-                          ));
-                        }
-                      }
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    if (scheduledAt != null) ...[
-                      const PopupMenuItem(
-                          value: 'reschedule',
-                          child: Row(children: [
-                            Icon(Icons.schedule_rounded,
-                                color: WerColors.gold, size: 20),
-                            SizedBox(width: 10),
-                            Text('Change release time',
-                                style: TextStyle(color: Colors.white)),
-                          ])),
-                      const PopupMenuItem(
-                          value: 'now',
-                          child: Row(children: [
-                            Icon(Icons.rocket_launch_outlined,
-                                color: WerColors.gold, size: 20),
-                            SizedBox(width: 10),
-                            Text('Release now',
-                                style: TextStyle(color: Colors.white)),
-                          ])),
-                    ],
-                    const PopupMenuItem(
-                        value: 'delete',
-                        child: Row(children: [
-                          Icon(Icons.delete_outline,
-                              color: Colors.red, size: 20),
-                          SizedBox(width: 10),
-                          Text('Delete', style: TextStyle(color: Colors.red)),
-                        ]))
-                  ],
-                ),
-              ]),
-            )),
-              // Thin line under each song (not cards)
-              Divider(
-                  height: 1,
-                  thickness: 0.6,
-                  indent: 84,
-                  endIndent: 16,
-                  color: isDark ? Colors.white12 : Colors.black12),
-            ]);
-          },
-        );
+        _maybeProbe(songs);
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                  '${songs.length} ${songs.length == 1 ? 'song' : 'songs'}',
+                  style: TextStyle(
+                      color: subColor,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600)),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: songs.length,
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  mainAxisSpacing: 16,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 0.66),
+              itemBuilder: (context, i) =>
+                  _tile(context, songs, i, titleColor, subColor),
+            ),
+          ),
+        ]);
       },
     );
+  }
+
+  Widget _tile(BuildContext context, List<Map<String, dynamic>> songs, int i,
+      Color titleColor, Color subColor) {
+    final song = songs[i];
+    final cover = (song['cover_url'] ?? '').toString();
+    final scheduledAt = ScheduleService.isScheduled(song)
+        ? ScheduleService.releaseAt(song)
+        : null;
+    final secs = (song['duration_seconds'] as num?)?.toInt();
+    final third = scheduledAt != null
+        ? ScheduleService.countdown(scheduledAt)
+        : (secs != null ? _fmtDur(secs) : '${song['plays'] ?? 0} plays');
+
+    return GestureDetector(
+      onTap: () => _play(songs, i),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        AspectRatio(
+          aspectRatio: 1,
+          child: Stack(fit: StackFit.expand, children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: cover.isNotEmpty
+                  ? CachedNetworkImage(
+                      imageUrl: cover,
+                      fit: BoxFit.cover,
+                      errorWidget: (_, __, ___) => _defaultCover())
+                  : _defaultCover(),
+            ),
+            if (scheduledAt != null)
+              Positioned(
+                left: 6,
+                bottom: 6,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.65),
+                      borderRadius: BorderRadius.circular(10)),
+                  child: const Text('Scheduled',
+                      style: TextStyle(
+                          color: WerColors.gold,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700)),
+                ),
+              ),
+            Positioned(top: 4, right: 4, child: _menu(context, song, scheduledAt)),
+          ]),
+        ),
+        const SizedBox(height: 7),
+        Text((song['title'] ?? 'Unknown').toString(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                color: titleColor, fontWeight: FontWeight.w700, fontSize: 13)),
+        const SizedBox(height: 1),
+        Text((song['artist'] ?? '').toString(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: subColor, fontSize: 11.5)),
+        const SizedBox(height: 1),
+        Text(third, style: TextStyle(color: subColor, fontSize: 11)),
+      ]),
+    );
+  }
+
+  Widget _menu(
+      BuildContext context, Map<String, dynamic> song, DateTime? scheduledAt) {
+    return PopupMenuButton<String>(
+      padding: EdgeInsets.zero,
+      color: WerColors.darkBg2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      onSelected: (value) => _onMenu(context, song, scheduledAt, value),
+      child: Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.55), shape: BoxShape.circle),
+        child: const Icon(Icons.more_horiz_rounded,
+            color: Colors.white, size: 18),
+      ),
+      itemBuilder: (_) => [
+        const PopupMenuItem(
+            value: 'rename',
+            child: Row(children: [
+              Icon(Icons.edit_outlined, color: WerColors.gold, size: 20),
+              SizedBox(width: 10),
+              Text('Rename', style: TextStyle(color: Colors.white)),
+            ])),
+        if (scheduledAt != null) ...[
+          const PopupMenuItem(
+              value: 'reschedule',
+              child: Row(children: [
+                Icon(Icons.schedule_rounded, color: WerColors.gold, size: 20),
+                SizedBox(width: 10),
+                Text('Change release time',
+                    style: TextStyle(color: Colors.white)),
+              ])),
+          const PopupMenuItem(
+              value: 'now',
+              child: Row(children: [
+                Icon(Icons.rocket_launch_outlined,
+                    color: WerColors.gold, size: 20),
+                SizedBox(width: 10),
+                Text('Release now', style: TextStyle(color: Colors.white)),
+              ])),
+        ],
+        const PopupMenuItem(
+            value: 'delete',
+            child: Row(children: [
+              Icon(Icons.delete_outline, color: Colors.red, size: 20),
+              SizedBox(width: 10),
+              Text('Delete', style: TextStyle(color: Colors.red)),
+            ])),
+      ],
+    );
+  }
+
+  SnackBar _err(String msg) => SnackBar(
+        content: Text(msg,
+            style: const TextStyle(
+                color: _red, fontWeight: FontWeight.w600)),
+        backgroundColor: WerColors.darkBg2,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      );
+
+  Future<void> _onMenu(BuildContext context, Map<String, dynamic> song,
+      DateTime? scheduledAt, String value) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (value == 'rename') {
+      final ctrl =
+          TextEditingController(text: (song['title'] ?? '').toString());
+      final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+                backgroundColor: WerColors.darkBg2,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20)),
+                title: const Text('Rename song',
+                    style: TextStyle(color: WerColors.gold)),
+                content: TextField(
+                  controller: ctrl,
+                  autofocus: true,
+                  textCapitalization: TextCapitalization.words,
+                  style: const TextStyle(color: Colors.white),
+                  cursorColor: WerColors.gold,
+                  decoration: const InputDecoration(
+                    hintText: 'Song title',
+                    hintStyle: TextStyle(color: Colors.white38),
+                    enabledBorder: UnderlineInputBorder(
+                        borderSide: BorderSide(color: Colors.white24)),
+                    focusedBorder: UnderlineInputBorder(
+                        borderSide: BorderSide(color: WerColors.gold)),
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel',
+                          style: TextStyle(color: WerColors.darkTextSub))),
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Save',
+                          style: TextStyle(
+                              color: WerColors.gold,
+                              fontWeight: FontWeight.w700))),
+                ],
+              ));
+      final name = ctrl.text.trim();
+      if (ok != true || name.isEmpty || name == song['title']) return;
+      try {
+        await Supabase.instance.client
+            .from('songs')
+            .update({'title': name}).eq('id', song['id']);
+        songsChanged.value++;
+        messenger.showSnackBar(const SnackBar(content: Text('Song renamed')));
+      } catch (e) {
+        messenger.showSnackBar(_err('Could not rename: $e'));
+      }
+    } else if (value == 'reschedule') {
+      final picked = await ScheduleService.pickReleaseTime(context,
+          initial: scheduledAt);
+      if (picked != null) {
+        try {
+          await ScheduleService.setReleaseAt(
+              songIds: [song['id']], when: picked);
+          messenger.showSnackBar(SnackBar(
+              content:
+                  Text('Now goes live ${ScheduleService.label(picked)}')));
+        } catch (e) {
+          messenger.showSnackBar(_err('Could not change the time: $e'));
+        }
+      }
+    } else if (value == 'now') {
+      try {
+        await ScheduleService.setReleaseAt(songIds: [song['id']], when: null);
+        songsChanged.value++;
+        messenger.showSnackBar(
+            const SnackBar(content: Text('Song is live now')));
+      } catch (e) {
+        messenger.showSnackBar(_err('Could not release: $e'));
+      }
+    } else if (value == 'delete') {
+      final confirm = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+                backgroundColor: WerColors.darkBg2,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20)),
+                title: const Text('Delete Song',
+                    style: TextStyle(color: WerColors.gold)),
+                content: const Text('Are you sure? This cannot be undone.',
+                    style: TextStyle(color: Colors.white70)),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel',
+                          style: TextStyle(color: WerColors.darkTextSub))),
+                  ElevatedButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.red,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20))),
+                      child: const Text('Delete',
+                          style: TextStyle(color: Colors.white))),
+                ],
+              ));
+      if (confirm == true) {
+        try {
+          await deleteSongEverywhere(
+              song['id'], (song['url'] ?? '').toString(), song['cover_url']);
+        } catch (e) {
+          messenger.showSnackBar(_err('Could not delete: $e'));
+        }
+      }
+    }
   }
 
   // Play the whole catalog, starting from the song that was tapped
@@ -642,11 +765,9 @@ class _MyCatalogList extends StatelessWidget {
   }
 
   Widget _defaultCover() => Container(
-      width: 56,
-      height: 56,
-      decoration: BoxDecoration(
-          gradient: const LinearGradient(
-              colors: [WerColors.goldLight, WerColors.purple]),
-          borderRadius: BorderRadius.circular(10)),
-      child: const Icon(Icons.music_note, color: Colors.black, size: 28));
+      decoration: const BoxDecoration(
+          gradient: LinearGradient(
+              colors: [WerColors.goldLight, WerColors.purple])),
+      child: const Center(
+          child: Icon(Icons.music_note, color: Colors.black, size: 32)));
 }

@@ -473,6 +473,7 @@ class SongService {
     String? preUploadedAudioUrl,
     String? preUploadedCoverUrl,
     DateTime? releaseAt, // null = live now
+    int? durationSeconds,
   }) async {
     if (_uid == null) return null;
     try {
@@ -543,6 +544,7 @@ class SongService {
         'likes':              0,
         if (releaseAt != null)
           'release_at': releaseAt.toUtc().toIso8601String(),
+        if (durationSeconds != null) 'duration_seconds': durationSeconds,
       }).select().single();
 
       print('uploadSong → insert OK, id: ${res['id']}');

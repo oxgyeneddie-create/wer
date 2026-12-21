@@ -241,7 +241,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 ValueListenableBuilder<bool>(
                   valueListenable: isArtistNotifier,
                   builder: (_, isArtist, __) => isArtist
-                      ? const StudioScreen(header: StudioProfileHeader())
+                      ? const StudioScreen(
+                          header: StudioProfileHeader(),
+                          footer: StudioSettingsCard())
                       : const ProfileScreen(),
                 ),
               ]),
