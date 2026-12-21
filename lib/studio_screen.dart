@@ -16,6 +16,7 @@ import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'package:just_audio/just_audio.dart' show AudioPlayer;
 import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 import 'globals.dart' show audioHandler;
+import 'song_actions.dart' show showSongInfo, catalogCount;
 
 String _ago(int ms) {
   final diff = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ms));
@@ -471,13 +472,40 @@ class _MyCatalogListState extends State<_MyCatalogList> {
                   ])));
         }
         _maybeProbe(songs);
+        // Tell the Studio header the real number: one source, one count
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (catalogCount.value != songs.length) {
+            catalogCount.value = songs.length;
+          }
+        });
+        final scheduled =
+            songs.where((s) => ScheduleService.isScheduled(s)).toList();
+        final live =
+            songs.where((s) => !ScheduleService.isScheduled(s)).toList();
         return Column(mainAxisSize: MainAxisSize.min, children: [
+          if (scheduled.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('Scheduled (${scheduled.length})',
+                    style: GoogleFonts.manrope(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: WerColors.warmWhite)),
+              ),
+            ),
+            for (var j = 0; j < scheduled.length; j++)
+              _scheduledRow(context, scheduled, j, titleColor, subColor),
+            const SizedBox(height: 14),
+          ],
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                  '${songs.length} ${songs.length == 1 ? 'song' : 'songs'}',
+                  '${songs.length} ${songs.length == 1 ? 'song' : 'songs'}'
+                  '${scheduled.isNotEmpty ? ' · ${scheduled.length} scheduled' : ''}',
                   style: TextStyle(
                       color: subColor,
                       fontSize: 13,
@@ -489,18 +517,66 @@ class _MyCatalogListState extends State<_MyCatalogList> {
             child: GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              itemCount: songs.length,
+              itemCount: live.length,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 3,
                   mainAxisSpacing: 16,
                   crossAxisSpacing: 10,
                   childAspectRatio: 0.66),
               itemBuilder: (context, i) =>
-                  _tile(context, songs, i, titleColor, subColor),
+                  _tile(context, live, i, titleColor, subColor),
             ),
           ),
         ]);
       },
+    );
+  }
+
+  // One scheduled song: cover, title, go-live time + countdown, menu
+  Widget _scheduledRow(BuildContext context, List<Map<String, dynamic>> list,
+      int j, Color titleColor, Color subColor) {
+    final song = list[j];
+    final at = ScheduleService.releaseAt(song);
+    final cover = (song['cover_url'] ?? '').toString();
+    return InkWell(
+      onTap: () => _play(list, j),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+        child: Row(children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              width: 52,
+              height: 52,
+              child: cover.isNotEmpty
+                  ? CachedNetworkImage(
+                      imageUrl: cover,
+                      fit: BoxFit.cover,
+                      errorWidget: (_, __, ___) => _defaultCover())
+                  : _defaultCover(),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+              child:
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text((song['title'] ?? 'Unknown').toString(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    color: titleColor,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14)),
+            const SizedBox(height: 2),
+            Text(
+                at == null
+                    ? 'Scheduled'
+                    : 'Goes live ${ScheduleService.label(at)} · ${ScheduleService.countdown(at)}',
+                style: const TextStyle(color: WerColors.gold, fontSize: 12)),
+          ])),
+          _menu(context, list, j, at),
+        ]),
+      ),
     );
   }
 
@@ -548,7 +624,10 @@ class _MyCatalogListState extends State<_MyCatalogList> {
                           fontWeight: FontWeight.w700)),
                 ),
               ),
-            Positioned(top: 4, right: 4, child: _menu(context, song, scheduledAt)),
+            Positioned(
+                top: 4,
+                right: 4,
+                child: _menu(context, songs, i, scheduledAt)),
           ]),
         ),
         const SizedBox(height: 7),
@@ -568,13 +647,14 @@ class _MyCatalogListState extends State<_MyCatalogList> {
     );
   }
 
-  Widget _menu(
-      BuildContext context, Map<String, dynamic> song, DateTime? scheduledAt) {
+  Widget _menu(BuildContext context, List<Map<String, dynamic>> songs, int index,
+      DateTime? scheduledAt) {
+    final song = songs[index];
     return PopupMenuButton<String>(
       padding: EdgeInsets.zero,
       color: WerColors.darkBg2,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      onSelected: (value) => _onMenu(context, song, scheduledAt, value),
+      onSelected: (value) => _onMenu(context, songs, index, scheduledAt, value),
       child: Container(
         width: 30,
         height: 30,
@@ -585,11 +665,26 @@ class _MyCatalogListState extends State<_MyCatalogList> {
       ),
       itemBuilder: (_) => [
         const PopupMenuItem(
+            value: 'play',
+            child: Row(children: [
+              Icon(Icons.play_arrow_rounded, color: WerColors.gold, size: 20),
+              SizedBox(width: 10),
+              Text('Play', style: TextStyle(color: Colors.white)),
+            ])),
+        const PopupMenuItem(
             value: 'rename',
             child: Row(children: [
               Icon(Icons.edit_outlined, color: WerColors.gold, size: 20),
               SizedBox(width: 10),
               Text('Rename', style: TextStyle(color: Colors.white)),
+            ])),
+        const PopupMenuItem(
+            value: 'info',
+            child: Row(children: [
+              Icon(Icons.info_outline_rounded,
+                  color: WerColors.gold, size: 20),
+              SizedBox(width: 10),
+              Text('Info', style: TextStyle(color: Colors.white)),
             ])),
         if (scheduledAt != null) ...[
           const PopupMenuItem(
@@ -629,10 +724,15 @@ class _MyCatalogListState extends State<_MyCatalogList> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       );
 
-  Future<void> _onMenu(BuildContext context, Map<String, dynamic> song,
-      DateTime? scheduledAt, String value) async {
+  Future<void> _onMenu(BuildContext context, List<Map<String, dynamic>> songs,
+      int index, DateTime? scheduledAt, String value) async {
+    final song = songs[index];
     final messenger = ScaffoldMessenger.of(context);
-    if (value == 'rename') {
+    if (value == 'play') {
+      _play(songs, index);
+    } else if (value == 'info') {
+      showSongInfo(context, song);
+    } else if (value == 'rename') {
       final ctrl =
           TextEditingController(text: (song['title'] ?? '').toString());
       final ok = await showDialog<bool>(

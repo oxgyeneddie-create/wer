@@ -29,6 +29,8 @@ import 'app_role.dart';
 import 'edit_studio_screen.dart';
 import 'artists_screen.dart';
 import 'neon_button.dart';
+import 'song_actions.dart' show catalogCount;
+import 'followed_artists.dart';
 import 'home_screen.dart' show HomeScreen, werHeader, werBody;
 
 // ─────────────────────────────────────────────────────────────
@@ -100,6 +102,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   Map<String, dynamic>? _library; // set once the user has opened a library
   bool _libLoaded = false;
   int _libSongs = 0;
+  bool _bioOpen = false;
   int _libPlays = 0;
   List<Map<String, dynamic>> _libRows = [];
 
@@ -110,8 +113,15 @@ class _ProfileScreenState extends State<ProfileScreen>
     _loadSavedAccounts();
     _loadLibrary();
     songsChanged.addListener(_loadLibrary);
+    catalogCount.addListener(_syncCatalogCount);
     FavoritesService.load().then((_) => _syncFav());
     FavoritesService.ids.addListener(_syncFav);
+  }
+
+  // The Studio catalog is the one source of truth for the song count
+  void _syncCatalogCount() {
+    final n = catalogCount.value;
+    if (n != null && mounted && n != _libSongs) setState(() => _libSongs = n);
   }
 
   void _syncFav() {
@@ -121,6 +131,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   @override
   void dispose() {
     songsChanged.removeListener(_loadLibrary);
+    catalogCount.removeListener(_syncCatalogCount);
     FavoritesService.ids.removeListener(_syncFav);
     super.dispose();
   }
@@ -190,8 +201,10 @@ class _ProfileScreenState extends State<ProfileScreen>
       int plays = 0;
       List<Map<String, dynamic>> rows = [];
       if (lib != null) {
+        // Same list the Studio catalog shows (everything this user uploaded),
+        // so the header count and "My Catalog" can never disagree
         rows = List<Map<String, dynamic>>.from(
-            await SongService.getSongsByLibrary(lib['id'].toString()));
+            await SongService.streamMySongs().first);
         songs = rows.length;
         for (final r in rows) {
           plays += ((r['plays'] ?? 0) as num).toInt();
@@ -461,15 +474,18 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Future<void> _openArtistSongs(Map<String, dynamic> a) async {
-    final name = (a['display_name'] as String?) ?? 'Artist';
-    await Navigator.push(
-        context,
-        MaterialPageRoute(
-            builder: (_) => ArtistSongsScreen(
-                artistId: a['id'].toString(),
-                name: name,
-                photoUrl: a['photo_url'] as String?)));
+    await openFollowedProfile(context, a);
     if (mounted) setState(() => _followedFuture = null);
+  }
+
+  // Long-press an avatar: Play, Open profile, Info, Mute, Unfollow
+  Future<void> _artistMenu(Map<String, dynamic> a) async {
+    HapticFeedback.mediumImpact();
+    final changed = await showFollowedArtistMenu(context, a);
+    if (changed && mounted) {
+      setState(() => _followedFuture = null);
+      _loadUserData();
+    }
   }
 
   // Artists: Analytics shows numbers only (settings are in the Studio tab)
@@ -917,7 +933,8 @@ class _ProfileScreenState extends State<ProfileScreen>
           ),
         ),
       ]),
-      const SizedBox(height: 8),
+      _studioAbout(),
+      const SizedBox(height: 4),
       _row(Icons.account_balance_wallet_outlined, 'Roots Wallet',
           subtitle: 'Top up · Send Roots · Transactions', onTap: _openWallet),
       _followingAvatars(uid),
@@ -931,10 +948,66 @@ class _ProfileScreenState extends State<ProfileScreen>
     ]);
   }
 
+  // Bio and details under the name: type, town, main genre, bio
+  Widget _studioAbout() {
+    final lib = _library;
+    if (lib == null) return const SizedBox(height: 8);
+    String t(String k) => (lib[k] ?? '').toString().trim();
+    final bio = t('bio').isNotEmpty ? t('bio') : _bio.trim();
+    final town = t('based_town');
+    final district = t('based_district');
+    final details = <String>[
+      t('type') == 'label' ? 'Label' : 'Artist',
+      if (town.isNotEmpty)
+        (district.isNotEmpty && district.toLowerCase() != town.toLowerCase())
+            ? '$town, $district'
+            : town,
+      if (t('main_genre').isNotEmpty) t('main_genre'),
+      if (t('label_name').isNotEmpty) t('label_name'),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final d in details)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                  color: WerColors.charcoalRaised,
+                  borderRadius: BorderRadius.circular(20)),
+              child: Text(d,
+                  style: werBody(
+                      fontSize: 12,
+                      color: WerColors.warmWhite,
+                      fontWeight: FontWeight.w500)),
+            ),
+        ]),
+        if (bio.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          GestureDetector(
+            onTap: () => setState(() => _bioOpen = !_bioOpen),
+            child: Text(bio,
+                maxLines: _bioOpen ? null : 3,
+                overflow: _bioOpen ? TextOverflow.visible : TextOverflow.ellipsis,
+                style: werBody(fontSize: 13.5, color: _sub).copyWith(height: 1.45)),
+          ),
+        ] else
+          GestureDetector(
+            onTap: _openEditStudio,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text('Add a bio so listeners know your story',
+                  style: werBody(fontSize: 13, color: WerColors.gold)),
+            ),
+          ),
+      ]),
+    );
+  }
+
   // Row of round avatars: the artists this person follows.
   // Scrolls sideways. With nobody followed it invites you to start.
   Widget _followingAvatars(String uid) {
-    _followedFuture ??= FollowService.getFollowedArtists(uid);
+    _followedFuture ??= FollowedArtists.load(uid);
     return FutureBuilder<List<Map<String, dynamic>>>(
       future: _followedFuture,
       builder: (context, snap) {
@@ -1036,6 +1109,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 final photo = a['photo_url'] as String?;
                 return GestureDetector(
                   onTap: () => _openArtistSongs(a),
+                  onLongPress: () => _artistMenu(a),
                   child: SizedBox(
                     width: 56,
                     child: Column(children: [
@@ -1711,9 +1785,24 @@ class _SongsListBodyState extends State<SongsListBody> {
 // ─────────────────────────────────────────────────────────────
 // FOLLOWING LIST — real data from FollowService
 // ─────────────────────────────────────────────────────────────
-class _ProfileFollowingScreen extends StatelessWidget {
+class _ProfileFollowingScreen extends StatefulWidget {
   final String uid;
   const _ProfileFollowingScreen({required this.uid});
+  @override
+  State<_ProfileFollowingScreen> createState() =>
+      _ProfileFollowingScreenState();
+}
+
+class _ProfileFollowingScreenState extends State<_ProfileFollowingScreen> {
+  late Future<List<Map<String, dynamic>>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = FollowedArtists.load(widget.uid);
+  }
+
+  void _reload() => setState(() => _future = FollowedArtists.load(widget.uid));
 
   @override
   Widget build(BuildContext context) {
@@ -1727,7 +1816,7 @@ class _ProfileFollowingScreen extends StatelessWidget {
             style: werHeader(fontSize: 18, color: WerColors.warmWhite)),
       ),
       body: FutureBuilder<List<Map<String, dynamic>>>(
-        future: FollowService.getFollowedArtists(uid),
+        future: _future,
         builder: (context, snap) {
           if (snap.connectionState == ConnectionState.waiting) {
             return const Center(
@@ -1741,10 +1830,13 @@ class _ProfileFollowingScreen extends StatelessWidget {
               Text("You're following 0", style: werBody(color: _sub)),
               const SizedBox(height: 14),
               GestureDetector(
-                onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const ArtistsScreen())),
+                onTap: () async {
+                  await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const ArtistsScreen()));
+                  _reload();
+                },
                 child: Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
@@ -1766,31 +1858,32 @@ class _ProfileFollowingScreen extends StatelessWidget {
               final a = artists[i];
               final name = (a['display_name'] as String?) ?? 'Artist';
               final photo = a['photo_url'] as String?;
+              final hasPhoto = photo != null && photo.isNotEmpty;
+              final town = (a['based_town'] ?? '').toString();
               return ListTile(
-                onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => ArtistSongsScreen(
-                            artistId: a['id'].toString(),
-                            name: name,
-                            photoUrl: photo))),
+                onTap: () async {
+                  await openFollowedProfile(context, a);
+                  _reload();
+                },
+                onLongPress: () async {
+                  if (await showFollowedArtistMenu(context, a)) _reload();
+                },
                 leading: Container(
                     width: 46,
                     height: 46,
                     decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        gradient: const LinearGradient(
-                            colors: [WerColors.goldLight, WerColors.purple]),
-                        image: photo != null
+                        color: WerColors.charcoalCard,
+                        image: hasPhoto
                             ? DecorationImage(
-                                image: NetworkImage(photo), fit: BoxFit.cover)
+                                image: NetworkImage(photo!), fit: BoxFit.cover)
                             : null),
-                    child: photo == null
+                    child: !hasPhoto
                         ? Center(
                             child: Text(
                                 name.isNotEmpty ? name[0].toUpperCase() : 'W',
                                 style: werBody(
-                                    color: Colors.black,
+                                    color: WerColors.warmWhite,
                                     fontWeight: FontWeight.w800,
                                     fontSize: 16)))
                         : null),
@@ -1798,8 +1891,17 @@ class _ProfileFollowingScreen extends StatelessWidget {
                     style: werBody(
                         color: WerColors.warmWhite,
                         fontWeight: FontWeight.w600)),
-                subtitle: Text('Artist',
+                subtitle: Text(
+                    town.isEmpty
+                        ? FollowedArtists.kind(a)
+                        : '${FollowedArtists.kind(a)} · $town',
                     style: werBody(color: _sub, fontSize: 12)),
+                trailing: IconButton(
+                  icon: const Icon(Icons.more_vert, color: _sub),
+                  onPressed: () async {
+                    if (await showFollowedArtistMenu(context, a)) _reload();
+                  },
+                ),
               );
             },
           );
