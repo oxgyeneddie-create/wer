@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:file_picker/file_picker.dart';
@@ -9,6 +10,7 @@ import 'package:image_cropper/image_cropper.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:just_audio/just_audio.dart' show AudioPlayer, ProcessingState;
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'theme.dart';
 import 'globals.dart' show audioHandler;
 import 'library_service.dart';
@@ -16,6 +18,7 @@ import 'release_service.dart';
 import 'draft_service.dart';
 import 'schedule_service.dart';
 import 'upload_manager.dart';
+import 'profile_screen.dart' show kPrivacyPolicyUrl;
 
 // One song inside an upload (a single has one, an album/EP has many)
 class _Track {
@@ -130,6 +133,11 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
 
   // ── Step 5: review ───────────────────────────────────────
   bool _termsAccepted = false;
+  bool _starting = false; // true while the draft copy is being saved
+  late final TapGestureRecognizer _termsTap = TapGestureRecognizer()
+    ..onTap = _openTerms;
+  late final TapGestureRecognizer _privacyTap = TapGestureRecognizer()
+    ..onTap = _openPrivacy;
   DateTime? _releaseAt; // null = go live right after upload
 
   static const _genres = [
@@ -201,6 +209,8 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
   void dispose() {
     _previewSub?.cancel();
     _preview.dispose();
+    _termsTap.dispose();
+    _privacyTap.dispose();
     _page.dispose();
     _releaseTitle.dispose();
     _featSearch.dispose();
@@ -626,7 +636,8 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
   List<String> _clean(List<TextEditingController> l) =>
       l.map((c) => c.text.trim()).where((t) => t.isNotEmpty).toList();
 
-  void _startUpload() {
+  Future<void> _startUpload() async {
+    if (_starting) return;
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       _snack('Please login to upload music.');
@@ -644,6 +655,19 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
     }
     _stopPreview();
 
+    // Keep a draft copy BEFORE uploading. If the upload fails, the whole
+    // thing stays in Drafts; if it works, the manager deletes the draft.
+    _starting = true;
+    String? draftId = widget.draft != null ? _draftId : null;
+    try {
+      await _saveDraft();
+      draftId = _draftId;
+    } catch (e) {
+      debugPrint('Draft safety copy failed: $e');
+    }
+    _starting = false;
+    if (!mounted) return;
+
     final collabNames = _featured
         .map((a) => (a['stage_name'] ?? '') as String)
         .where((s) => s.isNotEmpty)
@@ -653,7 +677,7 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
         : <String>[];
 
     final job = UploadJob(
-      draftId: widget.draft != null ? _draftId : null,
+      draftId: draftId,
       type: _type,
       releaseTitle: _releaseTitle.text.trim(),
       artistName: _artistName,
@@ -1580,23 +1604,29 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
           ),
         ],
         const SizedBox(height: 20),
-        _label('Terms & Conditions', text),
+        _label('Before you upload', text),
         const SizedBox(height: 8),
         Container(
-          height: 260,
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
           decoration: BoxDecoration(
             color: isDark
                 ? Colors.white.withOpacity(0.04)
                 : Colors.black.withOpacity(0.03),
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(16),
             border:
                 Border.all(color: Colors.white.withOpacity(isDark ? 0.08 : 0.3)),
           ),
-          child: SingleChildScrollView(
-            child: Text(_kTerms,
-                style: TextStyle(color: text, fontSize: 12, height: 1.7)),
-          ),
+          child: Column(children: [
+            _termPoint('You keep full ownership of your music.', text),
+            _termPoint(
+                'WER can host, stream and promote it inside the app, with no extra payment.',
+                text),
+            _termPoint(
+                'You confirm you own this work or have permission to release it.',
+                text),
+            _termPoint(
+                'WER is free to use and does not guarantee earnings.', text),
+          ]),
         ),
         const SizedBox(height: 16),
         GestureDetector(
@@ -1627,10 +1657,33 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
             ),
             const SizedBox(width: 12),
             Expanded(
-                child: Text(
-              'I have read and agree to the WER Artist Upload Terms & Conditions',
-              style: TextStyle(
-                  color: text, fontSize: 13, fontWeight: FontWeight.w500),
+                child: Text.rich(
+              TextSpan(
+                style: TextStyle(
+                    color: text,
+                    fontSize: 13,
+                    height: 1.5,
+                    fontWeight: FontWeight.w500),
+                children: [
+                  const TextSpan(text: 'I have read and agree to the WER '),
+                  TextSpan(
+                      text: 'Terms & Conditions',
+                      recognizer: _termsTap,
+                      style: const TextStyle(
+                          color: _blue,
+                          decoration: TextDecoration.underline,
+                          decorationColor: _blue)),
+                  const TextSpan(text: ' and '),
+                  TextSpan(
+                      text: 'Privacy Policy',
+                      recognizer: _privacyTap,
+                      style: const TextStyle(
+                          color: _blue,
+                          decoration: TextDecoration.underline,
+                          decorationColor: _blue)),
+                  const TextSpan(text: '.'),
+                ],
+              ),
             )),
           ]),
         ),
@@ -1642,6 +1695,41 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
         ],
       ]),
     );
+  }
+
+  // Short plain-words point in the "Before you upload" card
+  Widget _termPoint(String t, Color text) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Container(
+                width: 5,
+                height: 5,
+                decoration: const BoxDecoration(
+                    color: WerColors.gold, shape: BoxShape.circle)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Text(t,
+                  style: TextStyle(color: text, fontSize: 12.5, height: 1.45))),
+        ]),
+      );
+
+  void _openTerms() {
+    Navigator.push(
+        context, MaterialPageRoute(builder: (_) => const _TermsScreen()));
+  }
+
+  Future<void> _openPrivacy() async {
+    var opened = false;
+    if (kPrivacyPolicyUrl.isNotEmpty) {
+      try {
+        opened = await launchUrl(Uri.parse(kPrivacyPolicyUrl),
+            mode: LaunchMode.externalApplication);
+      } catch (_) {}
+    }
+    if (!opened && mounted) _snack('Could not open the Privacy Policy.');
   }
 
   // ═════════════════════════════════════════════════════════
@@ -1769,6 +1857,34 @@ class _UploadWizardScreenState extends State<UploadWizardScreen> {
             borderRadius: BorderRadius.circular(16),
             borderSide: const BorderSide(color: WerColors.gold, width: 2)),
         contentPadding: const EdgeInsets.all(16),
+      ),
+    );
+  }
+}
+
+// Full Terms & Conditions, opened from the link on the Review step
+class _TermsScreen extends StatelessWidget {
+  const _TermsScreen();
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final text = isDark ? WerColors.darkText : Colors.black87;
+    return Scaffold(
+      backgroundColor: isDark ? WerColors.darkBg1 : null,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: WerColors.gold),
+        title: Text('Terms & Conditions',
+            style: GoogleFonts.manrope(
+                color: WerColors.gold, fontWeight: FontWeight.w800)),
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 30),
+          child: Text(_kTerms,
+              style: TextStyle(color: text, fontSize: 13, height: 1.7)),
+        ),
       ),
     );
   }

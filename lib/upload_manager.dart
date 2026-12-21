@@ -94,6 +94,7 @@ class UploadManager extends ChangeNotifier {
   String? _coverUrl;
   String? _releaseId;
   final Set<int> _doneTracks = {};
+  List<Map<String, dynamic>>? _draftTracksBase; // draft songs at upload start
 
   OverlayState? _overlay;
   OverlayEntry? _badge;
@@ -107,6 +108,7 @@ class UploadManager extends ChangeNotifier {
     _coverUrl = null;
     _releaseId = null;
     _doneTracks.clear();
+    _draftTracksBase = null;
     _run();
   }
 
@@ -270,13 +272,36 @@ class UploadManager extends ChangeNotifier {
       _removeBadge();
       final done = _doneTracks.length;
       final total = job.tracks.length;
+      await _trimDraft(user.uid, job);
+      final kept = job.draftId != null ? ' Saved to Drafts.' : '';
       _showMessage(
           done > 0
-              ? 'Upload stopped ($done of $total songs saved)'
-              : 'Upload failed',
+              ? 'Upload stopped ($done of $total songs saved).$kept'
+              : 'Upload failed.$kept',
           ok: false);
       notifyListeners();
     }
+  }
+
+  // After a partly finished album: keep only the songs that are NOT
+  // uploaded yet in the draft, so reopening it can't upload them twice.
+  Future<void> _trimDraft(String uid, UploadJob job) async {
+    final id = job.draftId;
+    if (id == null || _doneTracks.isEmpty) return;
+    try {
+      final list = await DraftService.load(uid);
+      final i = list.indexWhere((d) => d['id'] == id);
+      if (i < 0) return;
+      _draftTracksBase ??= ((list[i]['tracks'] as List?) ?? const [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      final keep = <Map<String, dynamic>>[];
+      for (var k = 0; k < _draftTracksBase!.length; k++) {
+        if (!_doneTracks.contains(k)) keep.add(_draftTracksBase![k]);
+      }
+      list[i]['tracks'] = keep;
+      await DraftService.save(uid, list[i]);
+    } catch (_) {}
   }
 
   void _setProgress(double p) {
