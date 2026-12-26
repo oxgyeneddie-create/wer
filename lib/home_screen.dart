@@ -292,7 +292,7 @@ class _GlassNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final items = [
       (Icons.home_rounded, 'Home'),
-      (Icons.people_rounded, 'Community'),
+      (Icons.people_rounded, 'Backstage'),
       (Icons.search_rounded, 'Search'),
       (Icons.library_music_rounded, 'Library'),
       isArtist

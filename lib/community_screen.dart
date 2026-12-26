@@ -69,7 +69,7 @@ class _CommunityScreenState extends State<CommunityScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
   }
 
   @override
@@ -89,7 +89,7 @@ class _CommunityScreenState extends State<CommunityScreen>
           children: [
             // ── Header ────────────────────────────────────────
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+              padding: const EdgeInsets.fromLTRB(20, 36, 20, 18),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -100,6 +100,32 @@ class _CommunityScreenState extends State<CommunityScreen>
                       fontWeight: FontWeight.w800,
                       color: WerColors.gold,
                       letterSpacing: 0.5,
+                    ),
+                  ),
+                  const Spacer(),
+                  // Create an Echo
+                  GestureDetector(
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      showModalBottomSheet(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: Colors.transparent,
+                        builder: (_) => _CreateEchoSheet(isDark: isDark),
+                      );
+                    },
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 10),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: WerColors.warmWhite,
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: const Text('+ Echo',
+                          style: TextStyle(
+                              color: Colors.black,
+                              fontWeight: FontWeight.w700)),
                     ),
                   ),
                   GestureDetector(
@@ -160,8 +186,9 @@ class _CommunityScreenState extends State<CommunityScreen>
                         fontSize: 13,
                       ),
                       tabs: const [
-                        Tab(text: '🔊 Echo'),
-                        Tab(text: '💬 Chat'),
+                        Tab(text: 'Echos'),
+                        Tab(text: 'Events'),
+                        Tab(text: 'Chat'),
                       ],
                     ),
                   ),
@@ -174,6 +201,10 @@ class _CommunityScreenState extends State<CommunityScreen>
                 controller: _tabController,
                 children: [
                   _EchoTab(isDark: isDark),
+                  ListView(
+                    padding: const EdgeInsets.only(bottom: 160),
+                    children: [_EventsSection(isDark: isDark)],
+                  ),
                   _ChatTab(isDark: isDark),
                 ],
               ),
@@ -389,20 +420,15 @@ class _EchoTab extends StatelessWidget {
           ? UserService.getUser(currentUser.uid)
           : Future.value(null),
       builder: (context, snap) {
-        final isArtist = snap.data?['is_artist'] == true;
         return ListView(
           padding: const EdgeInsets.only(bottom: 160),
           children: [
-            // ── Artist-only: Start an Echo card ────────────
-            if (isArtist) _StartEchoCard(isDark: isDark),
-
             _EchoSection(
               title: 'Your Echos',
               subtitle: 'Rooms you\'ve joined',
               isDark: isDark,
               isFollowing: true,
             ),
-            _EventsSection(isDark: isDark),
             _EchoSection(
               title: 'Suggested for You',
               subtitle: 'Discover new rooms',
@@ -680,7 +706,7 @@ class _CreateEchoSheetState extends State<_CreateEchoSheet> {
             child: Row(
               children: [
                 Text(
-                  'New Echo Room',
+                  'New Echo',
                   style: GoogleFonts.manrope(
                     fontWeight: FontWeight.w700,
                     fontSize: 17,
@@ -946,7 +972,7 @@ class _CreateEchoSheetState extends State<_CreateEchoSheet> {
                                         color: WerColors.gold, size: 18),
                                     const SizedBox(width: 10),
                                     Text(
-                                      'Launch Room',
+                                      'Start Echo',
                                       style: GoogleFonts.manrope(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w700,
