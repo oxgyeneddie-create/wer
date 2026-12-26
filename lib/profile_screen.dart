@@ -58,7 +58,7 @@ const String kPrivacyPolicyUrl = 'https://wer-legal.jostarsociety.workers.dev/';
 //                 stats, Roots wallet, Following avatars, Analytics button
 //  studioSettings = the green Settings card at the bottom of the Studio tab
 //  analytics    = "Analytics" (artists): numbers only, no settings
-enum ProfileMode { listener, studioHeader, studioSettings, analytics }
+enum ProfileMode { listener, studioHeader, studioSettings, settingsPage, analytics }
 
 // Used by the Studio tab so it can show the artist profile at the top
 class StudioProfileHeader extends StatelessWidget {
@@ -700,7 +700,11 @@ class _ProfileScreenState extends State<ProfileScreen>
   Widget build(BuildContext context) {
     super.build(context);
     if (widget.mode == ProfileMode.studioHeader) return _studioHeader();
-    if (widget.mode == ProfileMode.studioSettings) return _studioSettings();
+    // Settings no longer sit under My Catalog: they open from the header icon.
+    if (widget.mode == ProfileMode.studioSettings) {
+      return const SizedBox.shrink();
+    }
+    if (widget.mode == ProfileMode.settingsPage) return _settingsPage();
     if (widget.mode == ProfileMode.analytics) return _analyticsPage();
     final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
     final isAnalytics = widget.mode == ProfileMode.analytics;
@@ -861,10 +865,33 @@ class _ProfileScreenState extends State<ProfileScreen>
     ]);
   }
 
+  Future<void> _openSettings() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => Scaffold(
+      backgroundColor: WerColors.charcoal,
+      appBar: AppBar(
+          backgroundColor: WerColors.charcoal,
+          foregroundColor: WerColors.warmWhite,
+          elevation: 0),
+      body: const ProfileScreen(mode: ProfileMode.settingsPage),
+    )));
+    // Pick up any changes made inside Settings
+    if (mounted) {
+      _loadUserData();
+      await _loadLibrary();
+    }
+  }
+
+  Widget _settingsPage() {
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 60),
+      children: [_studioSettings()],
+    );
+  }
+
   Widget _studioSettings() {
     if (_library == null) return const SizedBox.shrink();
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 28, 16, 0),
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       padding: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
           color: const Color(0xFF1F3A2E),
@@ -878,6 +905,8 @@ class _ProfileScreenState extends State<ProfileScreen>
                   style: werHeader(fontSize: 18, color: WerColors.warmWhite))),
         ),
         _greenLabel('Account'),
+        _greenRow(Icons.mic_none_rounded, 'Edit Studio profile',
+            subtitle: 'Cover, photo and bio', onTap: _openEditStudio),
         _greenRow(Icons.edit_outlined, 'Edit profile',
             subtitle: _displayName.isEmpty ? null : _displayName,
             onTap: _openEditProfile),
@@ -921,14 +950,14 @@ class _ProfileScreenState extends State<ProfileScreen>
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Stack(children: [
         _libraryHero(),
-        // pen icon, top right: edit name, photo and cover
+        // equaliser icon, top right: all settings
         Positioned(
           top: topInset + 6,
           right: 6,
           child: IconButton(
-            tooltip: 'Edit profile',
-            onPressed: _openEditStudio,
-            icon: const Icon(Icons.edit_outlined,
+            tooltip: 'Settings',
+            onPressed: _openSettings,
+            icon: const Icon(Icons.tune_rounded,
                 color: WerColors.warmWhite, size: 24),
           ),
         ),
