@@ -38,6 +38,7 @@ import 'mute_service.dart';
 import 'followed_artists.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 import 'artists_screen.dart';
+import 'song_actions.dart' show showSongInfo;
 import 'song_cleanup.dart'; // songsChanged: Home refreshes after a delete
 
 // ─────────────────────────────────────────────────────────────
@@ -658,16 +659,13 @@ class _HomePageState extends State<HomePage>
                     SliverToBoxAdapter(
                         child: _TopCards(tc: tc, genres: _genres)),
 
-                    // ── FOR YOU (6 per page, swipe sideways) ─────────
+                    // ── QUICK PICK (6 per page, swipe sideways) ──────
                     SliverToBoxAdapter(
                         child: _SectionLabel(
-                            text: 'For You', lightning: false, tc: tc)),
+                            text: 'Quick Pick', lightning: false, tc: tc)),
                     SliverToBoxAdapter(
                         child: _ForYouPages(
                             key: ValueKey('foryou$_refreshTick'), tc: tc)),
-
-                    // ── PODCASTS ─────────────────────────────────────
-                    const SliverToBoxAdapter(child: _PodcastCard()),
 
                     // ── MORE FROM ────────────────────────────────────
                     SliverToBoxAdapter(
@@ -867,6 +865,7 @@ class _SongListItem extends StatelessWidget {
             // Title + artist
             Expanded(
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
@@ -2421,7 +2420,57 @@ class _RegionList extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-// FOR YOU — 6 songs stacked, swipe sideways; loads more at the end
+// PLAY HISTORY — your songs, most played first
+// ─────────────────────────────────────────────────────────────
+class _History {
+  final List<Map<String, dynamic>> songs = [];
+  final Map<String, int> count = {};
+  final Map<String, DateTime> last = {};
+}
+
+Future<_History> _loadPlays() async {
+  final history = _History();
+  final uid = FirebaseAuth.instance.currentUser?.uid;
+  if (uid == null) return history;
+  final db = Supabase.instance.client;
+  final ids = <String, dynamic>{};
+  for (int from = 0; from < 5000; from += 1000) {
+    final rows = await db
+        .from('play_events')
+        .select()
+        .eq('user_id', uid)
+        .order('created_at', ascending: false)
+        .range(from, from + 999);
+    for (final e in rows) {
+      final id = e['song_id'];
+      if (id == null) continue;
+      final key = '$id';
+      ids[key] = id;
+      history.count[key] = (history.count[key] ?? 0) + 1;
+      final at = DateTime.tryParse('${e['created_at']}');
+      final seen = history.last[key];
+      if (at != null && (seen == null || at.isAfter(seen))) {
+        history.last[key] = at;
+      }
+    }
+    if (rows.length < 1000) break;
+  }
+  final all = ids.values.toList();
+  for (int i = 0; i < all.length; i += 200) {
+    final res = await db
+        .from('songs')
+        .select()
+        .inFilter('id', all.skip(i).take(200).toList());
+    history.songs.addAll(List<Map<String, dynamic>>.from(res).where(
+        (r) => '${r['url'] ?? ''}'.isNotEmpty && BlockService.allows(r)));
+  }
+  history.songs.sort((a, b) =>
+      history.count['${b['id']}']!.compareTo(history.count['${a['id']}']!));
+  return history;
+}
+
+// ─────────────────────────────────────────────────────────────
+// QUICK PICK — your most played first, 6 songs stacked, swipe sideways; loads more at the end
 // ─────────────────────────────────────────────────────────────
 class _ForYouPages extends StatefulWidget {
   final WerThemeColors tc;
@@ -2442,7 +2491,18 @@ class _ForYouPagesState extends State<_ForYouPages> {
   @override
   void initState() {
     super.initState();
-    _loadMore();
+    _start();
+  }
+
+  // Your most played songs go on top, other songs follow
+  Future<void> _start() async {
+    try {
+      final history = await _loadPlays();
+      _songs.addAll(history.songs);
+    } catch (e) {
+      debugPrint('Quick Pick history error: $e');
+    }
+    await _loadMore();
   }
 
   @override
@@ -2462,7 +2522,7 @@ class _ForYouPagesState extends State<_ForYouPages> {
       _songs.addAll(fresh);
       if (fresh.isEmpty) _done = true;
     } catch (e) {
-      debugPrint('For You error: $e');
+      debugPrint('Quick Pick error: $e');
     }
     _busy = false;
     if (mounted) setState(() => _loading = false);
@@ -2478,7 +2538,7 @@ class _ForYouPagesState extends State<_ForYouPages> {
     if (_songs.isEmpty) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-        child: Text('Play some songs to personalise your feed',
+        child: Text('Play some songs and your picks show here',
             style: werBody(fontSize: 13, color: tc.subText)),
       );
     }
@@ -2509,34 +2569,9 @@ class _ForYouPagesState extends State<_ForYouPages> {
 }
 
 // ─────────────────────────────────────────────────────────────
-// PODCASTS
-// ─────────────────────────────────────────────────────────────
-class _PodcastCard extends StatelessWidget {
-  const _PodcastCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => _push(context, const GenreScreen(genre: 'Podcast')),
-      child: Container(
-        height: 96,
-        margin: const EdgeInsets.fromLTRB(16, 22, 16, 22),
-        padding: const EdgeInsets.only(left: 28),
-        alignment: Alignment.centerLeft,
-        decoration: BoxDecoration(
-            color: const Color(0xFF8C52FF),
-            borderRadius: BorderRadius.circular(24)),
-        child:
-            Text('Podcasts', style: werHeader(fontSize: 30, color: Colors.black)),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
 // MORE FROM + REMEMBER THESE HITS
-// More from: artists you follow or listen to a lot.
-// Hits: songs you played a lot but not lately.
+// More from: Studio artists you follow or play a lot.
+// Hits: songs you played a lot but not in the last 5 days.
 // ─────────────────────────────────────────────────────────────
 class _MoreFrom extends StatefulWidget {
   const _MoreFrom({super.key});
@@ -2545,9 +2580,8 @@ class _MoreFrom extends StatefulWidget {
 }
 
 class _MoreFromState extends State<_MoreFrom> {
-  static const Color _ink = Color(0xFF1C1C1E);
   static const int _lot = 5; // plays that count as "a lot"
-  static const int _quietDays = 30; // not played for this long
+  static const int _quietDays = 5; // not played for this long
 
   List<Map<String, dynamic>> _artists = [];
   List<Map<String, dynamic>> _hits = [];
@@ -2562,194 +2596,108 @@ class _MoreFromState extends State<_MoreFrom> {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
 
-    // 1. Artists you follow show first
+    // 1. Studio artists you follow show first
     try {
       final followed = await FollowedArtists.load(uid);
-      if (mounted) setState(() => _artists = followed);
+      if (mounted) {
+        setState(() => _artists =
+            followed.where((a) => a['is_library'] == true).toList());
+      }
     } catch (e) {
       debugPrint('More from follows error: $e');
     }
 
     // 2. Listening history
     try {
-      final db = Supabase.instance.client;
-      final count = <String, int>{};
-      final last = <String, DateTime>{};
-      final ids = <String, dynamic>{};
-      for (int from = 0; from < 5000; from += 1000) {
-        final rows = await db
-            .from('play_events')
-            .select()
-            .eq('user_id', uid)
-            .order('created_at', ascending: false)
-            .range(from, from + 999);
-        for (final e in rows) {
-          final id = e['song_id'];
-          if (id == null) continue;
-          final key = '$id';
-          ids[key] = id;
-          count[key] = (count[key] ?? 0) + 1;
-          final at = DateTime.tryParse('${e['created_at']}');
-          if (at != null && (last[key] == null || at.isAfter(last[key]!))) {
-            last[key] = at;
-          }
-        }
-        if (rows.length < 1000) break;
-      }
-      if (ids.isEmpty) return;
+      final history = await _loadPlays();
 
-      final songs = <Map<String, dynamic>>[];
-      final all = ids.values.toList();
-      for (int i = 0; i < all.length; i += 200) {
-        final res = await db
-            .from('songs')
-            .select()
-            .inFilter('id', all.skip(i).take(200).toList());
-        songs.addAll(List<Map<String, dynamic>>.from(res)
-            .where((r) => BlockService.allows(r)));
-      }
-
-      // Hits: played a lot, but not in the last 30 days
       final cutoff = DateTime.now().subtract(const Duration(days: _quietDays));
-      final hits = songs.where((r) {
+      final hits = history.songs.where((r) {
         final key = '${r['id']}';
-        final at = last[key];
-        return '${r['url'] ?? ''}'.isNotEmpty &&
-            (count[key] ?? 0) >= _lot &&
+        final at = history.last[key];
+        return (history.count[key] ?? 0) >= _lot &&
             at != null &&
             at.isBefore(cutoff);
-      }).toList()
-        ..sort((a, b) => count['${b['id']}']!.compareTo(count['${a['id']}']!));
+      }).toList();
+      if (mounted) setState(() => _hits = hits.take(10).toList());
 
-      // Artists played a lot (all their songs added together)
+      // Studio artists you play a lot (all their songs added together)
       final plays = <String, int>{};
-      final sample = <String, Map<String, dynamic>>{};
-      for (final r in songs) {
+      for (final r in history.songs) {
         final lib = '${r['library_id'] ?? ''}';
-        final key = lib.isNotEmpty ? lib : '${r['artist'] ?? ''}'.toLowerCase();
-        if (key.isEmpty) continue;
-        plays[key] = (plays[key] ?? 0) + (count['${r['id']}'] ?? 0);
-        sample[key] = r;
+        if (lib.isEmpty) continue;
+        plays[lib] = (plays[lib] ?? 0) + (history.count['${r['id']}'] ?? 0);
       }
-      final top = plays.keys.where((k) => plays[k]! >= _lot).toList()
+      final have = _artists.map((a) => '${a['library_id']}').toSet();
+      final top = plays.keys
+          .where((k) => plays[k]! >= _lot && !have.contains(k))
+          .toList()
         ..sort((a, b) => plays[b]!.compareTo(plays[a]!));
+      if (top.isEmpty) return;
 
-      final libIds = top
-          .map((k) => sample[k]!['library_id'])
-          .where((v) => v != null && '$v'.isNotEmpty)
-          .toList();
-      final libs = <String, Map<String, dynamic>>{};
-      if (libIds.isNotEmpty) {
-        final res = await db.from('libraries').select().inFilter('id', libIds);
-        for (final l in List<Map<String, dynamic>>.from(res)) {
-          libs['${l['id']}'] = l;
-        }
-      }
-
+      final res = await Supabase.instance.client
+          .from('libraries')
+          .select()
+          .inFilter('id', top.take(10).toList());
+      final libs = {
+        for (final l in List<Map<String, dynamic>>.from(res)) '${l['id']}': l
+      };
       final merged = List<Map<String, dynamic>>.from(_artists);
-      final haveLib = merged.map((a) => '${a['library_id']}').toSet();
-      final haveName =
-          merged.map((a) => '${a['display_name']}'.toLowerCase()).toSet();
       for (final k in top.take(10)) {
-        final song = sample[k]!;
-        final lib = libs['${song['library_id']}'];
-        final name = '${lib?['stage_name'] ?? song['artist'] ?? ''}';
-        if (name.isEmpty ||
-            haveName.contains(name.toLowerCase()) ||
-            (lib != null && haveLib.contains('${lib['id']}'))) {
-          continue;
-        }
+        final lib = libs[k];
+        final name = '${lib?['stage_name'] ?? ''}'.trim();
+        if (name.isEmpty) continue;
         merged.add({
           'display_name': name,
-          'photo_url': lib?['photo_url'],
-          'library_id': lib == null ? null : '${lib['id']}',
+          'photo_url': lib!['photo_url'],
+          'library_id': k,
         });
       }
-
-      if (mounted) {
-        setState(() {
-          _artists = merged;
-          _hits = hits.take(10).toList();
-        });
-      }
+      if (mounted) setState(() => _artists = merged);
     } catch (e) {
       debugPrint('Listening history error: $e');
     }
   }
 
-  void _openArtist(Map<String, dynamic> a) {
-    if (a['library_id'] != null || a['id'] != null) {
-      openFollowedProfile(context, a);
-    } else {
-      playFollowedArtist(context, a);
-    }
-  }
-
-  // Image card with the name underneath
+  // Medium card: photo fades to dark, name written on it
   Widget _card(String name, VoidCallback onTap,
       {String? photo, IconData icon = Icons.person_rounded}) {
-    final blank = Icon(icon, color: Colors.white38, size: 40);
+    final blank = Container(
+        color: const Color(0xFF111113),
+        child: Icon(icon, color: Colors.white38, size: 48));
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 116,
+        width: 150,
+        height: 220,
         margin: const EdgeInsets.only(right: 14),
-        child: Column(children: [
-          Container(
-            width: 116,
-            height: 132,
-            clipBehavior: Clip.antiAlias,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(22)),
+        child: Stack(fit: StackFit.expand, children: [
+          if (photo != null && photo.isNotEmpty)
+            Image.network(photo,
+                fit: BoxFit.cover, errorBuilder: (_, __, ___) => blank)
+          else
+            blank,
+          const DecoratedBox(
             decoration: BoxDecoration(
-                color: Colors.black, borderRadius: BorderRadius.circular(24)),
-            child: photo != null && photo.isNotEmpty
-                ? Image.network(photo,
-                    fit: BoxFit.cover, errorBuilder: (_, __, ___) => blank)
-                : blank,
-          ),
-          const SizedBox(height: 8),
-          Text(name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: werHeader(fontSize: 13, color: _ink)),
-        ]),
-      ),
-    );
-  }
-
-  // One old favourite: cover art, then title and artist
-  Widget _hitCard(int i, WerThemeColors tc) {
-    final song = _hits[i];
-    final cover = '${song['cover_url'] ?? ''}';
-    final blank = Container(
-        color: tc.cardBg,
-        child: Icon(Icons.music_note, color: tc.subText, size: 40));
-    return GestureDetector(
-      onTap: () => playSongList(context, _hits, i),
-      child: Container(
-        width: 140,
-        margin: const EdgeInsets.only(right: 12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(18),
-            child: SizedBox(
-              width: 140,
-              height: 140,
-              child: cover.isNotEmpty
-                  ? Image.network(cover,
-                      fit: BoxFit.cover, errorBuilder: (_, __, ___) => blank)
-                  : blank,
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0.5, 1.0],
+                colors: [Colors.transparent, Color(0xF0000000)],
+              ),
             ),
           ),
-          const SizedBox(height: 8),
-          Text('${song['title'] ?? 'Unknown'}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: werHeader(fontSize: 13, color: tc.text)),
-          Text('${song['artist'] ?? ''}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: werBody(fontSize: 12, color: tc.subText)),
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 14,
+            child: Text(name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: werHeader(fontSize: 15, color: Colors.white)),
+          ),
         ]),
       ),
     );
@@ -2759,35 +2707,34 @@ class _MoreFromState extends State<_MoreFrom> {
   Widget build(BuildContext context) {
     final tc = WerThemeColors.of(werThemeNotifier.value);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Container(
-        color: const Color(0xFFFF66C4),
-        padding: const EdgeInsets.fromLTRB(16, 18, 0, 18),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 26, 20, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('More from',
               style: GoogleFonts.unbounded(
-                  fontSize: 28, fontWeight: FontWeight.w700, color: _ink)),
+                  fontSize: 28, fontWeight: FontWeight.w700, color: tc.text)),
           Text('your favourite artists',
               style: GoogleFonts.caveat(
-                  fontSize: 22, fontWeight: FontWeight.w700, color: _ink)),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 168,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              children: [
-                for (final a in _artists)
-                  _card('${a['display_name'] ?? 'Artist'}',
-                      () => _openArtist(a),
-                      photo: a['photo_url'] as String?),
-                if (_artists.isEmpty)
-                  _card('Find artists',
-                      () => _push(context, const ArtistsScreen()),
-                      icon: Icons.add_rounded),
-              ],
-            ),
-          ),
+                  fontSize: 22, fontWeight: FontWeight.w700, color: tc.text)),
         ]),
+      ),
+      SizedBox(
+        height: 220,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          children: [
+            for (final a in _artists)
+              _card('${a['display_name'] ?? 'Artist'}',
+                  () => openFollowedProfile(context, a),
+                  photo: a['photo_url'] as String?),
+            if (_artists.isEmpty)
+              _card('Find artists',
+                  () => _push(context, const ArtistsScreen()),
+                  icon: Icons.add_rounded),
+          ],
+        ),
       ),
       _SectionLabel(text: 'Remember these hits', lightning: false, tc: tc),
       if (_hits.isEmpty)
@@ -2798,14 +2745,148 @@ class _MoreFromState extends State<_MoreFrom> {
         )
       else
         SizedBox(
-          height: 196,
+          height: 100,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
             padding: const EdgeInsets.symmetric(horizontal: 16),
             itemCount: _hits.length,
-            itemBuilder: (_, i) => _hitCard(i, tc),
+            itemBuilder: (_, i) => _HitCard(
+                key: ValueKey(_hits[i]['id']), songs: _hits, index: i, tc: tc),
           ),
         ),
     ]);
+  }
+}
+
+// Horizontal card: cover, name, artist, like, more, play
+class _HitCard extends StatefulWidget {
+  final List<Map<String, dynamic>> songs;
+  final int index;
+  final WerThemeColors tc;
+  const _HitCard(
+      {super.key, required this.songs, required this.index, required this.tc});
+  @override
+  State<_HitCard> createState() => _HitCardState();
+}
+
+class _HitCardState extends State<_HitCard> {
+  bool _liked = false;
+
+  Map<String, dynamic> get _song => widget.songs[widget.index];
+  int? get _id => int.tryParse('${_song['id']}');
+
+  @override
+  void initState() {
+    super.initState();
+    _checkLiked();
+  }
+
+  Future<void> _checkLiked() async {
+    final id = _id;
+    if (id == null) return;
+    try {
+      final liked = await SongLikeService.isLiked(id);
+      if (mounted) setState(() => _liked = liked);
+    } catch (e) {
+      debugPrint('Like check error: $e');
+    }
+  }
+
+  Future<void> _toggleLike() async {
+    final id = _id;
+    if (id == null) return;
+    HapticFeedback.lightImpact();
+    final want = !_liked;
+    setState(() => _liked = want);
+    try {
+      if (want) {
+        await SongLikeService.like(id);
+      } else {
+        await SongLikeService.unlike(id);
+      }
+    } catch (e) {
+      debugPrint('Like error: $e');
+      if (mounted) setState(() => _liked = !want);
+    }
+  }
+
+  void _play() {
+    HapticFeedback.lightImpact();
+    playSongList(context, widget.songs, widget.index);
+  }
+
+  Widget _icon(IconData icon, Color color, VoidCallback onTap) =>
+      GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(0, 6, 16, 2),
+          child: Icon(icon, color: color, size: 20),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final tc = widget.tc;
+    final cover = '${_song['cover_url'] ?? ''}';
+    final blank = Container(
+        color: Colors.black,
+        child: Icon(Icons.music_note, color: tc.subText, size: 32));
+    return GestureDetector(
+      onTap: _play,
+      child: Container(
+        width: 280,
+        margin: const EdgeInsets.only(right: 12),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+            color: tc.cardBg, borderRadius: BorderRadius.circular(18)),
+        child: Row(children: [
+          SizedBox(
+            width: 90,
+            height: 100,
+            child: cover.isNotEmpty
+                ? Image.network(cover,
+                    fit: BoxFit.cover, errorBuilder: (_, __, ___) => blank)
+                : blank,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${_song['title'] ?? 'Unknown'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: werHeader(fontSize: 14, color: tc.text)),
+                  Text('${_song['artist'] ?? ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: werBody(fontSize: 12, color: tc.subText)),
+                  Row(children: [
+                    _icon(
+                        _liked
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        _liked ? const Color(0xFFFF4FD8) : tc.text,
+                        _toggleLike),
+                    _icon(Icons.more_horiz_rounded, tc.text,
+                        () => showSongInfo(context, _song)),
+                  ]),
+                ]),
+          ),
+          Container(
+            width: 40,
+            height: 40,
+            margin: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: const BoxDecoration(
+                color: Colors.white, shape: BoxShape.circle),
+            child: const Icon(Icons.play_arrow_rounded,
+                color: Colors.black, size: 28),
+          ),
+        ]),
+      ),
+    );
   }
 }
