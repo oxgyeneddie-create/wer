@@ -36,6 +36,7 @@ import 'profile_screen.dart'; // the Profile tab now lives in its own file
 import 'artist_profile_screen.dart';
 import 'mute_service.dart';
 import 'followed_artists.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 import 'artists_screen.dart';
 import 'song_cleanup.dart'; // songsChanged: Home refreshes after a delete
 
@@ -806,9 +807,11 @@ class _SongListItem extends StatelessWidget {
   final int? rank;
   final List<Map<String, dynamic>>? queue;
   final int? index;
+  final double art; // cover size; For You uses a bigger one
 
   const _SongListItem(
-      {required this.song,
+      {this.art = 56,
+      required this.song,
       required this.tc,
       this.rank,
       this.queue,
@@ -820,7 +823,6 @@ class _SongListItem extends StatelessWidget {
     final title = (song['title'] ?? 'Unknown') as String;
     final artist = (song['artist'] ?? '') as String;
     final featuredArtists = song['featured_artists'] as String?;
-    final isFree = song['is_free'] == true;
 
     return GestureDetector(
       onTap: () {
@@ -854,7 +856,7 @@ class _SongListItem extends StatelessWidget {
               child: coverUrl != null
                   ? Image.network(
                       coverUrl,
-                      width: 56, height: 56,
+                      width: art, height: art,
                       fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) => _placeholder(),
                     )
@@ -870,7 +872,7 @@ class _SongListItem extends StatelessWidget {
                   Text(
                     title,
                     style: werBody(
-                      fontSize: 14,
+                      fontSize: art > 56 ? 16 : 14,
                       fontWeight: FontWeight.w700,
                       color: tc.text,
                     ),
@@ -901,29 +903,6 @@ class _SongListItem extends StatelessWidget {
               ),
             ),
 
-            // Free / Price badge
-            Container(
-              margin: const EdgeInsets.only(right: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              decoration: BoxDecoration(
-                color: isFree
-                    ? WerColors.green.withOpacity(0.15)
-                    : WerColors.gold.withOpacity(0.15),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                    color: isFree
-                        ? WerColors.green.withOpacity(0.5)
-                        : WerColors.gold.withOpacity(0.5)),
-              ),
-              child: Text(
-                isFree ? 'Free' : '${song['price']} R',
-                style: werBody(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w700,
-                    color: isFree ? WerColors.green : WerColors.gold),
-              ),
-            ),
-
             // 3-dot menu
             GestureDetector(
               onTap: () => HapticFeedback.lightImpact(),
@@ -939,7 +918,7 @@ class _SongListItem extends StatelessWidget {
   }
 
   Widget _placeholder() => Container(
-      width: 56, height: 56,
+      width: art, height: art,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10),
         gradient: LinearGradient(
@@ -2318,7 +2297,7 @@ class _TopCards extends StatelessWidget {
   final List<String> genres;
   const _TopCards({required this.tc, required this.genres});
 
-  Widget _card(String label, VoidCallback onTap) => Expanded(
+  Widget _card(String label, Color neon, VoidCallback onTap) => Expanded(
         child: GestureDetector(
           onTap: onTap,
           child: Container(
@@ -2326,7 +2305,13 @@ class _TopCards extends StatelessWidget {
             margin: const EdgeInsets.symmetric(horizontal: 4),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-                color: tc.cardBg, borderRadius: BorderRadius.circular(22)),
+              color: tc.bg1,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: neon, width: 2),
+              boxShadow: [
+                BoxShadow(color: neon.withOpacity(0.55), blurRadius: 12),
+              ],
+            ),
             child: Text(label,
                 textAlign: TextAlign.center,
                 style: werHeader(fontSize: 14, color: tc.text)),
@@ -2341,6 +2326,7 @@ class _TopCards extends StatelessWidget {
       child: Row(children: [
         _card(
             'New release',
+            const Color(0xFF39E6FF),
             () => _push(
                 context,
                 _SeeAllScreen(
@@ -2350,6 +2336,7 @@ class _TopCards extends StatelessWidget {
                     tc: tc))),
         _card(
             'Genres',
+            const Color(0xFFB6FF3B),
             () => _push(
                 context,
                 _BrowsePage(
@@ -2358,6 +2345,7 @@ class _TopCards extends StatelessWidget {
                     child: _GenreGrid(genres: genres, tc: tc)))),
         _card(
             'Regional',
+            const Color(0xFFFF4FD8),
             () => _push(context,
                 _BrowsePage(title: 'Regional', tc: tc, child: _RegionList(tc: tc)))),
       ]),
@@ -2497,7 +2485,7 @@ class _ForYouPagesState extends State<_ForYouPages> {
     final pages = (_songs.length / _perPage).ceil();
     final rows = _songs.length < _perPage ? _songs.length : _perPage;
     return SizedBox(
-      height: rows * 68.0,
+      height: rows * 84.0,
       child: PageView.builder(
         controller: _page,
         padEnds: false,
@@ -2510,8 +2498,9 @@ class _ForYouPagesState extends State<_ForYouPages> {
               i < (p + 1) * _perPage && i < _songs.length;
               i++)
             SizedBox(
-                height: 68,
+                height: 84,
                 child: _SongListItem(
+                    art: 72,
                     song: _songs[i], tc: tc, queue: _songs, index: i)),
         ]),
       ),
@@ -2545,7 +2534,9 @@ class _PodcastCard extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────
-// MORE FROM — followed artists mixed with favourite genres
+// MORE FROM + REMEMBER THESE HITS
+// More from: artists you follow or listen to a lot.
+// Hits: songs you played a lot but not lately.
 // ─────────────────────────────────────────────────────────────
 class _MoreFrom extends StatefulWidget {
   const _MoreFrom({super.key});
@@ -2555,8 +2546,11 @@ class _MoreFrom extends StatefulWidget {
 
 class _MoreFromState extends State<_MoreFrom> {
   static const Color _ink = Color(0xFF1C1C1E);
+  static const int _lot = 5; // plays that count as "a lot"
+  static const int _quietDays = 30; // not played for this long
+
   List<Map<String, dynamic>> _artists = [];
-  List<String> _genres = [];
+  List<Map<String, dynamic>> _hits = [];
 
   @override
   void initState() {
@@ -2567,55 +2561,195 @@ class _MoreFromState extends State<_MoreFrom> {
   Future<void> _load() async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
+
+    // 1. Artists you follow show first
     try {
-      final artists = await FollowedArtists.load(uid);
-      if (mounted) setState(() => _artists = artists);
+      final followed = await FollowedArtists.load(uid);
+      if (mounted) setState(() => _artists = followed);
     } catch (e) {
-      debugPrint('More from artists error: $e');
+      debugPrint('More from follows error: $e');
     }
+
+    // 2. Listening history
     try {
-      // Favourite genres = the most common ones in the For You songs
-      final songs = await RecommendationService.fetchForYou(limit: 30);
-      final counts = <String, int>{};
-      for (final s in songs) {
-        final g = '${s['genre'] ?? ''}'.trim();
-        if (g.isNotEmpty) counts[g] = (counts[g] ?? 0) + 1;
+      final db = Supabase.instance.client;
+      final count = <String, int>{};
+      final last = <String, DateTime>{};
+      final ids = <String, dynamic>{};
+      for (int from = 0; from < 5000; from += 1000) {
+        final rows = await db
+            .from('play_events')
+            .select()
+            .eq('user_id', uid)
+            .order('created_at', ascending: false)
+            .range(from, from + 999);
+        for (final e in rows) {
+          final id = e['song_id'];
+          if (id == null) continue;
+          final key = '$id';
+          ids[key] = id;
+          count[key] = (count[key] ?? 0) + 1;
+          final at = DateTime.tryParse('${e['created_at']}');
+          if (at != null && (last[key] == null || at.isAfter(last[key]!))) {
+            last[key] = at;
+          }
+        }
+        if (rows.length < 1000) break;
       }
-      final sorted = counts.keys.toList()
-        ..sort((a, b) => counts[b]!.compareTo(counts[a]!));
-      if (mounted) setState(() => _genres = sorted.take(3).toList());
+      if (ids.isEmpty) return;
+
+      final songs = <Map<String, dynamic>>[];
+      final all = ids.values.toList();
+      for (int i = 0; i < all.length; i += 200) {
+        final res = await db
+            .from('songs')
+            .select()
+            .inFilter('id', all.skip(i).take(200).toList());
+        songs.addAll(List<Map<String, dynamic>>.from(res)
+            .where((r) => BlockService.allows(r)));
+      }
+
+      // Hits: played a lot, but not in the last 30 days
+      final cutoff = DateTime.now().subtract(const Duration(days: _quietDays));
+      final hits = songs.where((r) {
+        final key = '${r['id']}';
+        final at = last[key];
+        return '${r['url'] ?? ''}'.isNotEmpty &&
+            (count[key] ?? 0) >= _lot &&
+            at != null &&
+            at.isBefore(cutoff);
+      }).toList()
+        ..sort((a, b) => count['${b['id']}']!.compareTo(count['${a['id']}']!));
+
+      // Artists played a lot (all their songs added together)
+      final plays = <String, int>{};
+      final sample = <String, Map<String, dynamic>>{};
+      for (final r in songs) {
+        final lib = '${r['library_id'] ?? ''}';
+        final key = lib.isNotEmpty ? lib : '${r['artist'] ?? ''}'.toLowerCase();
+        if (key.isEmpty) continue;
+        plays[key] = (plays[key] ?? 0) + (count['${r['id']}'] ?? 0);
+        sample[key] = r;
+      }
+      final top = plays.keys.where((k) => plays[k]! >= _lot).toList()
+        ..sort((a, b) => plays[b]!.compareTo(plays[a]!));
+
+      final libIds = top
+          .map((k) => sample[k]!['library_id'])
+          .where((v) => v != null && '$v'.isNotEmpty)
+          .toList();
+      final libs = <String, Map<String, dynamic>>{};
+      if (libIds.isNotEmpty) {
+        final res = await db.from('libraries').select().inFilter('id', libIds);
+        for (final l in List<Map<String, dynamic>>.from(res)) {
+          libs['${l['id']}'] = l;
+        }
+      }
+
+      final merged = List<Map<String, dynamic>>.from(_artists);
+      final haveLib = merged.map((a) => '${a['library_id']}').toSet();
+      final haveName =
+          merged.map((a) => '${a['display_name']}'.toLowerCase()).toSet();
+      for (final k in top.take(10)) {
+        final song = sample[k]!;
+        final lib = libs['${song['library_id']}'];
+        final name = '${lib?['stage_name'] ?? song['artist'] ?? ''}';
+        if (name.isEmpty ||
+            haveName.contains(name.toLowerCase()) ||
+            (lib != null && haveLib.contains('${lib['id']}'))) {
+          continue;
+        }
+        merged.add({
+          'display_name': name,
+          'photo_url': lib?['photo_url'],
+          'library_id': lib == null ? null : '${lib['id']}',
+        });
+      }
+
+      if (mounted) {
+        setState(() {
+          _artists = merged;
+          _hits = hits.take(10).toList();
+        });
+      }
     } catch (e) {
-      debugPrint('More from genres error: $e');
+      debugPrint('Listening history error: $e');
     }
   }
 
-  Widget _card(String name, VoidCallback onTap, {String? photo}) {
+  void _openArtist(Map<String, dynamic> a) {
+    if (a['library_id'] != null || a['id'] != null) {
+      openFollowedProfile(context, a);
+    } else {
+      playFollowedArtist(context, a);
+    }
+  }
+
+  // Image card with the name underneath
+  Widget _card(String name, VoidCallback onTap,
+      {String? photo, IconData icon = Icons.person_rounded}) {
+    final blank = Icon(icon, color: Colors.white38, size: 40);
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 128,
+        width: 116,
         margin: const EdgeInsets.only(right: 14),
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-            color: Colors.black, borderRadius: BorderRadius.circular(24)),
-        child: Stack(fit: StackFit.expand, children: [
-          if (photo != null && photo.isNotEmpty)
-            Image.network(photo,
-                fit: BoxFit.cover,
-                color: Colors.black45,
-                colorBlendMode: BlendMode.darken,
-                errorBuilder: (_, __, ___) => const SizedBox.shrink()),
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: werHeader(fontSize: 16)),
+        child: Column(children: [
+          Container(
+            width: 116,
+            height: 132,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+                color: Colors.black, borderRadius: BorderRadius.circular(24)),
+            child: photo != null && photo.isNotEmpty
+                ? Image.network(photo,
+                    fit: BoxFit.cover, errorBuilder: (_, __, ___) => blank)
+                : blank,
+          ),
+          const SizedBox(height: 8),
+          Text(name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: werHeader(fontSize: 13, color: _ink)),
+        ]),
+      ),
+    );
+  }
+
+  // One old favourite: cover art, then title and artist
+  Widget _hitCard(int i, WerThemeColors tc) {
+    final song = _hits[i];
+    final cover = '${song['cover_url'] ?? ''}';
+    final blank = Container(
+        color: tc.cardBg,
+        child: Icon(Icons.music_note, color: tc.subText, size: 40));
+    return GestureDetector(
+      onTap: () => playSongList(context, _hits, i),
+      child: Container(
+        width: 140,
+        margin: const EdgeInsets.only(right: 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: SizedBox(
+              width: 140,
+              height: 140,
+              child: cover.isNotEmpty
+                  ? Image.network(cover,
+                      fit: BoxFit.cover, errorBuilder: (_, __, ___) => blank)
+                  : blank,
             ),
           ),
+          const SizedBox(height: 8),
+          Text('${song['title'] ?? 'Unknown'}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: werHeader(fontSize: 13, color: tc.text)),
+          Text('${song['artist'] ?? ''}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: werBody(fontSize: 12, color: tc.subText)),
         ]),
       ),
     );
@@ -2623,46 +2757,55 @@ class _MoreFromState extends State<_MoreFrom> {
 
   @override
   Widget build(BuildContext context) {
-    // Two artists, then one genre, and so on
-    final cards = <Widget>[];
-    int a = 0, g = 0;
-    while (a < _artists.length || g < _genres.length) {
-      for (int n = 0; n < 2 && a < _artists.length; n++, a++) {
-        final artist = _artists[a];
-        cards.add(_card('${artist['display_name'] ?? 'Artist'}',
-            () => openFollowedProfile(context, artist),
-            photo: artist['photo_url'] as String?));
-      }
-      if (g < _genres.length) {
-        final genre = _genres[g++];
-        cards.add(
-            _card(genre, () => _push(context, GenreScreen(genre: genre))));
-      }
-    }
-    if (_artists.isEmpty) {
-      cards.add(_card(
-          'Find artists', () => _push(context, const ArtistsScreen())));
-    }
-
-    return Container(
-      color: const Color(0xFFFF66C4),
-      padding: const EdgeInsets.fromLTRB(16, 18, 0, 22),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('More from',
-            style: GoogleFonts.unbounded(
-                fontSize: 28, fontWeight: FontWeight.w700, color: _ink)),
-        Text('your favourite artists and genres',
-            style: GoogleFonts.caveat(
-                fontSize: 22, fontWeight: FontWeight.w700, color: _ink)),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 156,
-          child: ListView(
+    final tc = WerThemeColors.of(werThemeNotifier.value);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Container(
+        color: const Color(0xFFFF66C4),
+        padding: const EdgeInsets.fromLTRB(16, 18, 0, 18),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('More from',
+              style: GoogleFonts.unbounded(
+                  fontSize: 28, fontWeight: FontWeight.w700, color: _ink)),
+          Text('your favourite artists',
+              style: GoogleFonts.caveat(
+                  fontSize: 22, fontWeight: FontWeight.w700, color: _ink)),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 168,
+            child: ListView(
               scrollDirection: Axis.horizontal,
               physics: const BouncingScrollPhysics(),
-              children: cards),
+              children: [
+                for (final a in _artists)
+                  _card('${a['display_name'] ?? 'Artist'}',
+                      () => _openArtist(a),
+                      photo: a['photo_url'] as String?),
+                if (_artists.isEmpty)
+                  _card('Find artists',
+                      () => _push(context, const ArtistsScreen()),
+                      icon: Icons.add_rounded),
+              ],
+            ),
+          ),
+        ]),
+      ),
+      _SectionLabel(text: 'Remember these hits', lightning: false, tc: tc),
+      if (_hits.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Text('Songs you loved but have not played lately show here',
+              style: werBody(fontSize: 13, color: tc.subText)),
+        )
+      else
+        SizedBox(
+          height: 196,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: _hits.length,
+            itemBuilder: (_, i) => _hitCard(i, tc),
+          ),
         ),
-      ]),
-    );
+    ]);
   }
 }
