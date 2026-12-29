@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:timeago/timeago.dart' as timeago;
 import 'theme.dart';
 import 'supabase_service.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
 // ─────────────────────────────────────────────────────────────
 //  ECHO ROOM ROLES
@@ -55,28 +56,79 @@ EchoRole _parseRole(String? role) {
 // ─────────────────────────────────────────────────────────────
 //  BACKSTAGE SCREEN — Shell with Echo + Chat tabs
 // ─────────────────────────────────────────────────────────────
-class CommunityScreen extends StatefulWidget {
+class CommunityScreen extends StatelessWidget {
   const CommunityScreen({super.key});
-  @override
-  State<CommunityScreen> createState() => _CommunityScreenState();
-}
 
-class _CommunityScreenState extends State<CommunityScreen>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
-  bool _showSearch = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+  void _open(BuildContext context, String title, Widget body) {
+    HapticFeedback.lightImpact();
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          backgroundColor: WerColors.charcoal,
+          appBar: AppBar(
+            backgroundColor: WerColors.charcoal,
+            elevation: 0,
+            iconTheme: const IconThemeData(color: Colors.white),
+            title: Text(title,
+                style: GoogleFonts.manrope(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white)),
+          ),
+          body: body,
+        ),
+      ),
+    );
   }
 
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
+  // List card, 72 high
+  Widget _listCard(
+          IconData icon, String title, String subtitle, VoidCallback onTap) =>
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 72,
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.07),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(children: [
+            Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                color: Colors.black,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: WerColors.gold, size: 26),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      style: GoogleFonts.manrope(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white)),
+                  Text(subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 12, color: WerColors.darkTextSub)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right_rounded,
+                color: Colors.white54, size: 24),
+          ]),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -85,130 +137,35 @@ class _CommunityScreenState extends State<CommunityScreen>
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
-        child: Column(
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 160),
           children: [
-            // ── Header ────────────────────────────────────────
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 36, 20, 18),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Backstage',
-                    style: GoogleFonts.manrope(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                      color: WerColors.gold,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                  const Spacer(),
-                  // Create an Echo
-                  GestureDetector(
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      showModalBottomSheet(
-                        context: context,
-                        isScrollControlled: true,
-                        backgroundColor: Colors.transparent,
-                        builder: (_) => _CreateEchoSheet(isDark: isDark),
-                      );
-                    },
-                    child: Container(
-                      margin: const EdgeInsets.only(right: 10),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: WerColors.warmWhite,
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                      child: const Text('+ Echo',
-                          style: TextStyle(
-                              color: Colors.black,
-                              fontWeight: FontWeight.w700)),
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      setState(() => _showSearch = !_showSearch);
-                    },
-                    child: _GlassIcon(
-                      icon: _showSearch ? Icons.close : Icons.search,
-                      isDark: isDark,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // ── Search bar ────────────────────────────────────
-            if (_showSearch)
-              _SearchBar(
-                isDark: isDark,
-                onClose: () => setState(() => _showSearch = false),
-              ),
-
-            // ── Tab bar ───────────────────────────────────────
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(30),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? Colors.white.withOpacity(0.06)
-                          : Colors.white.withOpacity(0.6),
-                      borderRadius: BorderRadius.circular(30),
-                      border: Border.all(
-                        color: Colors.white.withOpacity(isDark ? 0.1 : 0.5),
-                      ),
-                    ),
-                    child: TabBar(
-                      controller: _tabController,
-                      indicator: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [WerColors.goldLight, WerColors.gold],
-                        ),
-                        borderRadius: BorderRadius.circular(30),
-                        boxShadow: [
-                          BoxShadow(color: WerColors.goldGlow, blurRadius: 12),
-                        ],
-                      ),
-                      labelColor: Colors.black,
-                      unselectedLabelColor:
-                          isDark ? WerColors.darkTextSub : Colors.black54,
-                      dividerColor: Colors.transparent,
-                      labelStyle: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
-                      ),
-                      tabs: const [
-                        Tab(text: 'Echos'),
-                        Tab(text: 'Events'),
-                        Tab(text: 'Chat'),
-                      ],
-                    ),
-                  ),
+              child: Text(
+                'Backstage',
+                style: GoogleFonts.manrope(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                  color: WerColors.gold,
+                  letterSpacing: 0.5,
                 ),
               ),
             ),
-
-            Expanded(
-              child: TabBarView(
-                controller: _tabController,
-                children: [
-                  _EchoTab(isDark: isDark),
-                  ListView(
-                    padding: const EdgeInsets.only(bottom: 160),
-                    children: [_EventsSection(isDark: isDark)],
-                  ),
-                  _ChatTab(isDark: isDark),
-                ],
-              ),
-            ),
+            _SearchBar(isDark: isDark, onClose: () {}),
+            const SizedBox(height: 10),
+            _listCard(Icons.graphic_eq_rounded, 'Echos', 'Rooms and communities',
+                () => _open(context, 'Echos', _EchoTab(isDark: isDark))),
+            _listCard(
+                Icons.event_rounded,
+                'Events',
+                'Live shows & concerts',
+                () => _open(
+                    context,
+                    'Events',
+                    ListView(children: [_EventsSection(isDark: isDark)]))),
+            _listCard(Icons.chat_bubble_rounded, 'Chat', 'Your messages',
+                () => _open(context, 'Chat', _ChatTab(isDark: isDark))),
           ],
         ),
       ),
@@ -317,7 +274,6 @@ class _SearchBarState extends State<_SearchBar> {
                 ),
                 child: TextField(
                   controller: _ctrl,
-                  autofocus: true,
                   onChanged: _search,
                   style: TextStyle(
                     color: isDark ? Colors.white : Colors.black87,
@@ -414,135 +370,70 @@ class _EchoTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final currentUser = FirebaseAuth.instance.currentUser;
-    return FutureBuilder<Map<String, dynamic>?>(
-      future: currentUser != null
-          ? UserService.getUser(currentUser.uid)
-          : Future.value(null),
-      builder: (context, snap) {
-        return ListView(
-          padding: const EdgeInsets.only(bottom: 160),
-          children: [
-            _EchoSection(
-              title: 'Your Echos',
-              subtitle: 'Rooms you\'ve joined',
-              isDark: isDark,
-              isFollowing: true,
-            ),
-            _EchoSection(
-              title: 'Suggested for You',
-              subtitle: 'Discover new rooms',
-              isDark: isDark,
-              isFollowing: false,
-            ),
-          ],
-        );
-      },
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 60),
+      children: [
+        _EchoSection(
+          title: 'Your Echos',
+          subtitle: 'Rooms you\'ve joined',
+          isDark: isDark,
+          isFollowing: true,
+        ),
+        _EchoSection(
+          title: 'Suggested for You',
+          subtitle: 'Discover new rooms',
+          isDark: isDark,
+          isFollowing: false,
+        ),
+      ],
     );
   }
 }
 
 // ─────────────────────────────────────────────────────────────
-//  START AN ECHO CARD (artist-only, below tab bar)
+//  START YOUR ECHO — first big card
 // ─────────────────────────────────────────────────────────────
 class _StartEchoCard extends StatelessWidget {
   final bool isDark;
   const _StartEchoCard({required this.isDark});
-
-  void _openCreateSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _CreateEchoSheet(isDark: isDark),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: () {
         HapticFeedback.lightImpact();
-        _openCreateSheet(context);
+        showModalBottomSheet(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: Colors.transparent,
+          builder: (_) => _CreateEchoSheet(isDark: isDark),
+        );
       },
       child: Container(
-        margin: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+        width: 280,
+        height: 180,
+        margin: const EdgeInsets.only(right: 12),
+        padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
-          color: const Color(0xFF0D0118),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white.withOpacity(0.08)),
+          color: Colors.black,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: WerColors.gold, width: 1.5),
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-              child: Row(
-                children: [
-                  // Icon
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.05),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                          color: WerColors.gold.withOpacity(0.3)),
-                    ),
-                    child: const Icon(
-                      Icons.graphic_eq,
-                      color: WerColors.gold,
-                      size: 20,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  // Text
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Start an Echo Room',
-                          style: GoogleFonts.manrope(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                            letterSpacing: 0.2,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Build your community around your sound',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Colors.white.withOpacity(0.35),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  // Arrow
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: WerColors.gold.withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                          color: WerColors.gold.withOpacity(0.25)),
-                    ),
-                    child: const Icon(
-                      Icons.add,
-                      color: WerColors.gold,
-                      size: 16,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            const Icon(Icons.add_circle_rounded,
+                color: WerColors.gold, size: 44),
+            const SizedBox(height: 14),
+            Text('Start your Echo',
+                style: GoogleFonts.manrope(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white)),
+            const Text('Register your own Echo room',
+                style: TextStyle(fontSize: 12, color: Colors.white60)),
+          ],
         ),
       ),
     );
@@ -1221,98 +1112,95 @@ class _EchoSection extends StatelessWidget {
     required this.isFollowing,
   });
 
+  // Membership rows only hold ids, so fetch the rooms themselves
+  Stream<List<Map<String, dynamic>>> _rooms() {
+    if (isFollowing) {
+      return EchoService.streamMyEchos().asyncMap((rows) async {
+        final ids = rows.map((r) => r['echo_id']).toList();
+        if (ids.isEmpty) return <Map<String, dynamic>>[];
+        final res = await Supabase.instance.client
+            .from('echo_rooms')
+            .select()
+            .inFilter('id', ids);
+        return List<Map<String, dynamic>>.from(res);
+      });
+    }
+    return EchoService.streamSuggestedEchos().asyncMap((rooms) async {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) return rooms;
+      final mine = await Supabase.instance.client
+          .from('echo_members')
+          .select('echo_id')
+          .eq('user_id', uid);
+      final joined = {for (final r in mine) r['echo_id']};
+      return rooms.where((r) => !joined.contains(r['id'])).toList();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final double width = isFollowing ? 280 : 160;
+    final double height = isFollowing ? 180 : 160;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 4),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: GoogleFonts.manrope(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: isDark ? Colors.white : Colors.black87,
-                    ),
-                  ),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: isDark ? WerColors.darkTextSub : Colors.black45,
-                    ),
-                  ),
-                ],
+              Text(
+                title,
+                style: GoogleFonts.manrope(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? Colors.white : Colors.black87,
+                ),
               ),
-              GestureDetector(
-                onTap: () {},
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: WerColors.gold.withOpacity(0.5)),
-                  ),
-                  child: const Text(
-                    'See More',
-                    style: TextStyle(
-                      color: WerColors.gold,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: isDark ? WerColors.darkTextSub : Colors.black45,
                 ),
               ),
             ],
           ),
         ),
         SizedBox(
-          height: 185,
+          height: height,
           child: StreamBuilder<List<Map<String, dynamic>>>(
-            stream: isFollowing
-                ? EchoService.streamMyEchos()
-                : EchoService.streamSuggestedEchos(),
+            stream: _rooms(),
             builder: (context, snap) {
-              if (snap.connectionState == ConnectionState.waiting) {
-                return const Center(
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2, color: WerColors.gold),
-                );
-              }
               final echos = (snap.data ?? []).take(8).toList();
-              if (echos.isEmpty) {
+              if (!isFollowing && echos.isEmpty) {
                 return Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Text(
-                      isFollowing
-                          ? 'You haven\'t joined any Echos yet'
-                          : 'No suggestions right now',
-                      style: TextStyle(
-                        color: isDark ? WerColors.darkTextSub : Colors.black45,
-                        fontSize: 13,
-                      ),
-                      textAlign: TextAlign.center,
+                  child: Text(
+                    snap.connectionState == ConnectionState.waiting
+                        ? 'Loading…'
+                        : 'No suggestions right now',
+                    style: TextStyle(
+                      color: isDark ? WerColors.darkTextSub : Colors.black45,
+                      fontSize: 13,
                     ),
                   ),
                 );
               }
-              return ListView.builder(
+              return ListView(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-                itemCount: echos.length,
-                itemBuilder: (_, i) => _EchoCard(
-                  echo: echos[i],
-                  isDark: isDark,
-                  isFollowing: isFollowing,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                children: [
+                  if (isFollowing) _StartEchoCard(isDark: isDark),
+                  for (final e in echos)
+                    _EchoCard(
+                      key: ValueKey(e['id']),
+                      echo: e,
+                      isDark: isDark,
+                      isFollowing: isFollowing,
+                      width: width,
+                      height: height,
+                    ),
+                ],
               );
             },
           ),
@@ -1329,8 +1217,13 @@ class _EchoCard extends StatefulWidget {
   final Map<String, dynamic> echo;
   final bool isDark;
   final bool isFollowing;
+  final double width;
+  final double height;
 
   const _EchoCard({
+    super.key,
+    required this.width,
+    required this.height,
     required this.echo,
     required this.isDark,
     required this.isFollowing,
@@ -1383,28 +1276,14 @@ class _EchoCardState extends State<_EchoCard> {
         );
       },
       child: Container(
-        width: 140,
+        width: widget.width,
+        height: widget.height,
         margin: const EdgeInsets.only(right: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(22)),
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            Container(
-              width: 140,
-              height: 140,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                border: _joined
-                    ? Border.all(color: WerColors.gold, width: 2)
-                    : null,
-                color: isDark
-                    ? Colors.white.withOpacity(0.08)
-                    : Colors.black.withOpacity(0.06),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(_joined ? 10 : 12),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
                     coverUrl != null
                         ? CachedNetworkImage(
                             imageUrl: coverUrl,
@@ -1436,29 +1315,47 @@ class _EchoCardState extends State<_EchoCard> {
                                   color: WerColors.gold, size: 40),
                             ),
                           ),
-                    // gradient overlay
-                    Positioned(
-                      bottom: 0,
-                      left: 0,
-                      right: 0,
-                      child: Container(
-                        height: 50,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.bottomCenter,
-                            end: Alignment.topCenter,
-                            colors: [
-                              Colors.black.withOpacity(0.7),
-                              Colors.transparent,
-                            ],
-                          ),
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: [0.45, 1.0],
+                          colors: [Colors.transparent, Color(0xF0000000)],
                         ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 12,
+                      right: 12,
+                      bottom: 12,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            name,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            '${_formatCount(memberCount)} members${genre.isNotEmpty ? ' · $genre' : ''}',
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 11),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
                       ),
                     ),
                     // Join button
                     Positioned(
-                      bottom: 6,
-                      right: 6,
+                      top: 10,
+                      right: 10,
                       child: GestureDetector(
                         onTap: _toggleJoin,
                         child: AnimatedContainer(
@@ -1496,8 +1393,8 @@ class _EchoCardState extends State<_EchoCard> {
                     // Verified badge
                     if (isVerified)
                       Positioned(
-                        top: 6,
-                        left: 6,
+                        top: 10,
+                        left: 10,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 6, vertical: 3),
@@ -1515,43 +1412,6 @@ class _EchoCardState extends State<_EchoCard> {
                           ),
                         ),
                       ),
-                    if (_joined)
-                      Positioned(
-                        top: 6,
-                        right: 6,
-                        child: Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            color: WerColors.gold,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              name,
-              style: TextStyle(
-                color: isDark ? Colors.white : Colors.black87,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            Text(
-              '${_formatCount(memberCount)} members${genre.isNotEmpty ? ' · $genre' : ''}',
-              style: TextStyle(
-                color: isDark ? WerColors.darkTextSub : Colors.black45,
-                fontSize: 10,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
           ],
         ),
       ),

@@ -106,19 +106,19 @@ Widget _thumb(String? url, String name,
       child: (url != null && url.isNotEmpty)
           ? Image.network(url,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => _initial(name, round))
-          : _initial(name, round),
+              errorBuilder: (_, __, ___) => _initial(name, round, size))
+          : _initial(name, round, size),
     ),
   );
 }
 
-Widget _initial(String name, bool round) => Center(
+Widget _initial(String name, bool round, double size) => Center(
     child: round
         ? Text(name.isNotEmpty ? name[0].toUpperCase() : 'W',
             style: werBody(
                 color: WerColors.warmWhite,
                 fontWeight: FontWeight.w800,
-                fontSize: 18))
+                fontSize: size * 0.34))
         : const Icon(Icons.music_note_rounded,
             color: WerColors.beigeDim, size: 22));
 
@@ -707,7 +707,7 @@ class _SearchScreenState extends State<SearchScreen>
 
   Widget _avatarRow(List<Map<String, dynamic>> list) {
     return SizedBox(
-      height: 128,
+      height: 182,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -719,12 +719,12 @@ class _SearchScreenState extends State<SearchScreen>
           final uid = a['user_id']?.toString();
           final on = uid != null && _following.contains(uid);
           return SizedBox(
-            width: 76,
+            width: 120,
             child: Column(children: [
               GestureDetector(
                 onTap: () => _openArtist(a),
                 child: _thumb(a['photo_url'] as String?, name,
-                    round: true, size: 68),
+                    round: true, size: 116),
               ),
               const SizedBox(height: 7),
               Text(name,
@@ -842,26 +842,39 @@ class _SearchScreenState extends State<SearchScreen>
       if (showArtists && _artists.isNotEmpty) ...[
         _label('Artists'),
         for (final a in _artists)
-          ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-            leading: _thumb(a['photo_url'] as String?,
-                (a['stage_name'] ?? '').toString(),
-                round: true),
-            title: Text((a['stage_name'] ?? 'Unknown').toString(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: werBody(
-                    color: WerColors.warmWhite,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15)),
-            subtitle: Text(
-                [
-                  a['type'] == 'label' ? 'Label' : 'Artist',
-                  (a['based_town'] ?? '').toString(),
-                ].where((e) => e.isNotEmpty).join(' · '),
-                style: werBody(color: WerColors.beigeDim, fontSize: 12)),
-            trailing: _followBtn(a['user_id']?.toString()),
+          InkWell(
             onTap: () => _openArtist(a),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              child: Row(children: [
+                _thumb(a['photo_url'] as String?,
+                    (a['stage_name'] ?? '').toString(),
+                    round: true, size: 80),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text((a['stage_name'] ?? 'Unknown').toString(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: werBody(
+                              color: WerColors.warmWhite,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 16)),
+                      Text(
+                          [
+                            a['type'] == 'label' ? 'Label' : 'Artist',
+                            (a['based_town'] ?? '').toString(),
+                          ].where((e) => e.isNotEmpty).join(' · '),
+                          style: werBody(
+                              color: WerColors.beigeDim, fontSize: 13)),
+                    ],
+                  ),
+                ),
+                _followBtn(a['user_id']?.toString()),
+              ]),
+            ),
           ),
       ],
       if (showAlbums && _albums.isNotEmpty) ...[
