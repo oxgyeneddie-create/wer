@@ -11,6 +11,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:timeago/timeago.dart' as timeago;
 import 'theme.dart';
 import 'supabase_service.dart';
+import 'echo_form.dart';
+import 'echo_composer.dart';
+import 'news_events.dart';
+import 'dm_screen.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
 // ─────────────────────────────────────────────────────────────
@@ -56,10 +60,58 @@ EchoRole _parseRole(String? role) {
 // ─────────────────────────────────────────────────────────────
 //  BACKSTAGE SCREEN — Shell with Echo + Chat tabs
 // ─────────────────────────────────────────────────────────────
-class CommunityScreen extends StatelessWidget {
+class CommunityScreen extends StatefulWidget {
   const CommunityScreen({super.key});
 
-  void _open(BuildContext context, String title, Widget body) {
+  @override
+  State<CommunityScreen> createState() => _CommunityScreenState();
+}
+
+class _CommunityScreenState extends State<CommunityScreen> {
+  List<Map<String, dynamic>> _mine = [];
+  List<Map<String, dynamic>> _suggested = [];
+  bool _loading = true;
+  String? _error;
+  int _reload = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  // Plain fetch (no realtime), so a failure is shown instead of an empty screen
+  Future<void> _load() async {
+    if (mounted) setState(() => _reload++);
+    try {
+      final mine = await EchoService.fetchMyEchos();
+      final all = await EchoService.fetchPublicEchos();
+      final joined = {for (final e in mine) e['id']};
+      if (!mounted) return;
+      setState(() {
+        _mine = mine;
+        _suggested = all.where((e) => !joined.contains(e['id'])).toList();
+        _loading = false;
+        _error = null;
+      });
+    } catch (e) {
+      print('Backstage load error: $e');
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '$e';
+      });
+    }
+  }
+
+  Future<void> _openEcho(Map<String, dynamic> echo) async {
+    await Navigator.push(context,
+        MaterialPageRoute(builder: (_) => EchoDetailScreen(echo: echo)));
+    if (mounted) _load();
+  }
+
+  void _openChat() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     HapticFeedback.lightImpact();
     Navigator.push(
       context,
@@ -68,67 +120,135 @@ class CommunityScreen extends StatelessWidget {
           backgroundColor: WerColors.charcoal,
           appBar: AppBar(
             backgroundColor: WerColors.charcoal,
-            elevation: 0,
-            iconTheme: const IconThemeData(color: Colors.white),
-            title: Text(title,
-                style: GoogleFonts.manrope(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white)),
+            iconTheme: const IconThemeData(color: WerColors.warmWhite),
+            title: const Text('Chat',
+                style: TextStyle(color: WerColors.warmWhite)),
           ),
-          body: body,
+          body: _ChatTab(isDark: isDark),
         ),
       ),
     );
   }
 
-  // List card, 72 high
-  Widget _listCard(
-          IconData icon, String title, String subtitle, VoidCallback onTap) =>
-      GestureDetector(
-        onTap: onTap,
+  void _startEcho() {
+    HapticFeedback.lightImpact();
+    final nav = Navigator.of(context);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => EchoFormSheet(
+        onCreated: (echo) async {
+          _load(); // show it on Backstage straight away
+          final opened = nav.push(MaterialPageRoute(
+              builder: (_) => EchoDetailScreen(echo: echo)));
+          nav.push(MaterialPageRoute(
+              builder: (_) => AddEchoMembersScreen(
+                  echoId: echo['id'] as int,
+                  echoName: echo['name'] as String? ?? 'Echo')));
+          await opened;
+          if (mounted) _load();
+        },
+      ),
+    );
+  }
+
+  Widget _heading(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+        child: Text(text,
+            style: GoogleFonts.manrope(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: WerColors.warmWhite)),
+      );
+
+  Widget _note(String text, {Color color = WerColors.darkTextSub}) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+        child: Text(text, style: TextStyle(fontSize: 13, color: color)),
+      );
+
+  Widget _cover(Map<String, dynamic> e) {
+    final url = e['cover_url'] as String?;
+    const icon = ColoredBox(
+        color: WerColors.charcoalCard,
+        child: Icon(Icons.graphic_eq_rounded, color: WerColors.beige));
+    if (url == null || url.isEmpty) return icon;
+    return CachedNetworkImage(
+        imageUrl: url, fit: BoxFit.cover, errorWidget: (_, __, ___) => icon);
+  }
+
+  Widget _myCard(Map<String, dynamic> e) => GestureDetector(
+        onTap: () => _openEcho(e),
         child: Container(
-          height: 72,
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: Colors.white.withOpacity(0.07),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Row(children: [
-            Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(
-                color: Colors.black,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(icon, color: WerColors.gold, size: 26),
+          width: 130,
+          margin: const EdgeInsets.only(right: 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: SizedBox(width: 130, height: 110, child: _cover(e)),
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title,
-                      style: GoogleFonts.manrope(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white)),
-                  Text(subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 12, color: WerColors.darkTextSub)),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right_rounded,
-                color: Colors.white54, size: 24),
+            const SizedBox(height: 6),
+            Text(e['name'] as String? ?? 'Echo',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    color: WerColors.warmWhite,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600)),
           ]),
         ),
       );
+
+  Widget _startCard() => GestureDetector(
+        onTap: _startEcho,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: Container(
+            width: 130,
+            height: 110,
+            margin: const EdgeInsets.only(right: 10),
+            decoration: BoxDecoration(
+              color: Colors.black,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: WerColors.beige, width: 1.5),
+            ),
+            child: const Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.add_circle_rounded,
+                    color: WerColors.beige, size: 32),
+                SizedBox(height: 6),
+                Text('Start your Echo',
+                    style:
+                        TextStyle(color: WerColors.warmWhite, fontSize: 12)),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  // Telegram-style row
+  Widget _row(Map<String, dynamic> e) {
+    final desc = e['description'] as String? ?? '';
+    final count = e['member_count'] as int? ?? 0;
+    return ListTile(
+      onTap: () => _openEcho(e),
+      leading: ClipOval(child: SizedBox(width: 50, height: 50, child: _cover(e))),
+      title: Text(e['name'] as String? ?? 'Echo',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+              color: WerColors.warmWhite,
+              fontSize: 15,
+              fontWeight: FontWeight.w700)),
+      subtitle: Text(desc.isEmpty ? 'Echo' : desc,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: WerColors.darkTextSub, fontSize: 13)),
+      trailing: Text('$count ${count == 1 ? 'member' : 'members'}',
+          style: const TextStyle(color: WerColors.darkTextSub, fontSize: 11)),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -137,36 +257,62 @@ class CommunityScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: 160),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 36, 20, 18),
-              child: Text(
-                'Backstage',
-                style: GoogleFonts.manrope(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
-                  color: WerColors.gold,
-                  letterSpacing: 0.5,
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: 160),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 36, 20, 18),
+                child: Text(
+                  'Backstage',
+                  style: GoogleFonts.manrope(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    color: WerColors.gold,
+                    letterSpacing: 0.5,
+                  ),
                 ),
               ),
-            ),
-            _SearchBar(isDark: isDark, onClose: () {}),
-            const SizedBox(height: 10),
-            _listCard(Icons.graphic_eq_rounded, 'Echos', 'Rooms and communities',
-                () => _open(context, 'Echos', _EchoTab(isDark: isDark))),
-            _listCard(
-                Icons.event_rounded,
-                'Events',
-                'Live shows & concerts',
-                () => _open(
-                    context,
-                    'Events',
-                    ListView(children: [_EventsSection(isDark: isDark)]))),
-            _listCard(Icons.chat_bubble_rounded, 'Chat', 'Your messages',
-                () => _open(context, 'Chat', _ChatTab(isDark: isDark))),
-          ],
+              _SearchBar(isDark: isDark, onClose: () {}),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ActionChip(
+                    avatar: const Icon(Icons.chat_bubble_rounded,
+                        size: 16, color: WerColors.beige),
+                    label: const Text('Chat',
+                        style: TextStyle(color: WerColors.beige)),
+                    backgroundColor: WerColors.charcoalCard,
+                    side: const BorderSide(color: WerColors.beige),
+                    shape: const StadiumBorder(),
+                    onPressed: _openChat,
+                  ),
+                ),
+              ),
+              NewsEventsSection(key: ValueKey(_reload)),
+              _heading('Your Echos'),
+              SizedBox(
+                height: 136,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  children: [_startCard(), ..._mine.map(_myCard)],
+                ),
+              ),
+              if (_error != null)
+                _note('Could not load Echos: $_error\nPull down to retry.',
+                    color: const Color(0xFFFF0000)),
+              _heading('Suggested Echos'),
+              if (_loading)
+                _note('Loading…')
+              else if (_suggested.isEmpty && _error == null)
+                _note('No suggestions right now'),
+              ..._suggested.map(_row),
+            ],
+          ),
         ),
       ),
     );
@@ -362,1330 +508,6 @@ class _SearchBarState extends State<_SearchBar> {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  ECHO TAB
-// ─────────────────────────────────────────────────────────────
-class _EchoTab extends StatelessWidget {
-  final bool isDark;
-  const _EchoTab({required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 60),
-      children: [
-        _EchoSection(
-          title: 'Your Echos',
-          subtitle: 'Rooms you\'ve joined',
-          isDark: isDark,
-          isFollowing: true,
-        ),
-        _EchoSection(
-          title: 'Suggested for You',
-          subtitle: 'Discover new rooms',
-          isDark: isDark,
-          isFollowing: false,
-        ),
-      ],
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  START YOUR ECHO — first big card
-// ─────────────────────────────────────────────────────────────
-class _StartEchoCard extends StatelessWidget {
-  final bool isDark;
-  const _StartEchoCard({required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        showModalBottomSheet(
-          context: context,
-          isScrollControlled: true,
-          backgroundColor: Colors.transparent,
-          builder: (_) => _CreateEchoSheet(isDark: isDark),
-        );
-      },
-      child: Container(
-        width: 280,
-        height: 180,
-        margin: const EdgeInsets.only(right: 12),
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: Colors.black,
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: WerColors.gold, width: 1.5),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            const Icon(Icons.add_circle_rounded,
-                color: WerColors.gold, size: 44),
-            const SizedBox(height: 14),
-            Text('Start your Echo',
-                style: GoogleFonts.manrope(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white)),
-            const Text('Register your own Echo room',
-                style: TextStyle(fontSize: 12, color: Colors.white60)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  CREATE ECHO BOTTOM SHEET — dark minimal
-// ─────────────────────────────────────────────────────────────
-class _CreateEchoSheet extends StatefulWidget {
-  final bool isDark;
-  const _CreateEchoSheet({required this.isDark});
-
-  @override
-  State<_CreateEchoSheet> createState() => _CreateEchoSheetState();
-}
-
-class _CreateEchoSheetState extends State<_CreateEchoSheet> {
-  final _nameCtrl = TextEditingController();
-  final _descCtrl = TextEditingController();
-  final _tagCtrl  = TextEditingController();
-
-  File? _coverImage;        // confirmed cover
-  File? _pendingCover;      // picked but not yet confirmed
-  List<String> _tags = [];
-  bool _isPublic = true;
-  bool _loading  = false;
-
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    _descCtrl.dispose();
-    _tagCtrl.dispose();
-    super.dispose();
-  }
-
-  // ── Cover pick → preview ─────────────────────────────────
-  Future<void> _pickCover() async {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 85,
-    );
-    if (picked == null) return;
-    final compressed = await FlutterImageCompress.compressAndGetFile(
-      picked.path,
-      '${(await getTemporaryDirectory()).path}/echo_cover_preview.jpg',
-      quality: 80,
-      minWidth: 800,
-      minHeight: 800,
-    );
-    if (compressed != null && mounted) {
-      setState(() => _pendingCover = File(compressed.path));
-      _showCoverPreview();
-    }
-  }
-
-  void _showCoverPreview() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (_) => _CoverPreviewSheet(
-        image: _pendingCover!,
-        onConfirm: () {
-          setState(() {
-            _coverImage  = _pendingCover;
-            _pendingCover = null;
-          });
-          Navigator.pop(context);
-        },
-        onRetake: () {
-          Navigator.pop(context);
-          _pickCover();
-        },
-      ),
-    );
-  }
-
-  // ── Tags ─────────────────────────────────────────────────
-  void _addTag(String raw) {
-    final tag = raw.trim().replaceAll('#', '').toLowerCase();
-    if (tag.isEmpty || _tags.contains(tag) || _tags.length >= 6) return;
-    setState(() => _tags.add(tag));
-    _tagCtrl.clear();
-  }
-
-  void _removeTag(String tag) => setState(() => _tags.remove(tag));
-
-  // ── Submit ───────────────────────────────────────────────
-  Future<void> _submit() async {
-    final name = _nameCtrl.text.trim();
-    if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Give your Echo a name'),
-          backgroundColor: Colors.black87,
-        ),
-      );
-      return;
-    }
-    setState(() => _loading = true);
-    try {
-      await EchoService.createEcho(
-        name:        name,
-        description: _descCtrl.text.trim().isEmpty ? null : _descCtrl.text.trim(),
-        genre:       _tags.isNotEmpty ? _tags.first : '',
-        isPublic:    _isPublic,
-        coverImage:  _coverImage,
-      );
-      if (mounted) {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('"$name" is live 🔊'),
-            backgroundColor: const Color(0xFF1A0A2E),
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12)),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error: $e'),
-            backgroundColor: Colors.red.shade900,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.85,
-      decoration: const BoxDecoration(
-        color: Color(0xFF0A0116),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Column(
-        children: [
-          // Handle
-          Container(
-            margin: const EdgeInsets.only(top: 10),
-            width: 36,
-            height: 3,
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.15),
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-
-          // Header row
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
-            child: Row(
-              children: [
-                Text(
-                  'New Echo',
-                  style: GoogleFonts.manrope(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 17,
-                    color: Colors.white,
-                    letterSpacing: 0.2,
-                  ),
-                ),
-                const Spacer(),
-                GestureDetector(
-                  onTap: () => Navigator.pop(context),
-                  child: Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.06),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Icon(Icons.close,
-                        color: Colors.white54, size: 16),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 24, 20, 40),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-
-                  // ── Cover art ────────────────────────────
-                  Center(
-                    child: GestureDetector(
-                      onTap: _pickCover,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 250),
-                        width: 110,
-                        height: 110,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(18),
-                          color: Colors.white.withOpacity(0.04),
-                          border: Border.all(
-                            color: _coverImage != null
-                                ? WerColors.gold.withOpacity(0.5)
-                                : Colors.white.withOpacity(0.1),
-                            width: 1,
-                          ),
-                          image: _coverImage != null
-                              ? DecorationImage(
-                                  image: FileImage(_coverImage!),
-                                  fit: BoxFit.cover,
-                                )
-                              : null,
-                        ),
-                        child: _coverImage == null
-                            ? Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(
-                                    Icons.add_photo_alternate_outlined,
-                                    color: Colors.white.withOpacity(0.3),
-                                    size: 28,
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    'Cover Art',
-                                    style: TextStyle(
-                                      color: Colors.white.withOpacity(0.25),
-                                      fontSize: 11,
-                                      letterSpacing: 0.5,
-                                    ),
-                                  ),
-                                ],
-                              )
-                            : Align(
-                                alignment: Alignment.bottomRight,
-                                child: Container(
-                                  margin: const EdgeInsets.all(6),
-                                  padding: const EdgeInsets.all(5),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withOpacity(0.7),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: const Icon(Icons.edit,
-                                      color: WerColors.gold, size: 12),
-                                ),
-                              ),
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 28),
-
-                  // ── Room name ────────────────────────────
-                  _MinimalLabel('Room Name'),
-                  const SizedBox(height: 8),
-                  _MinimalField(
-                    controller: _nameCtrl,
-                    hint: 'e.g. Kampala Sound System',
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  // ── Description ──────────────────────────
-                  _MinimalLabel('Description'),
-                  const SizedBox(height: 8),
-                  _MinimalField(
-                    controller: _descCtrl,
-                    hint: 'What\'s this room about?',
-                    maxLines: 3,
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  // ── Tags ─────────────────────────────────
-                  _MinimalLabel('Tags  (max 6)'),
-                  const SizedBox(height: 8),
-                  _MinimalField(
-                    controller: _tagCtrl,
-                    hint: '#afrobeats  #kampala  #underground',
-                    onSubmitted: _addTag,
-                    prefixText: '#',
-                  ),
-                  if (_tags.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: _tags.map((tag) => GestureDetector(
-                        onTap: () => _removeTag(tag),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.05),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                                color: Colors.white.withOpacity(0.12)),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                '#$tag',
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Icon(Icons.close,
-                                  size: 12,
-                                  color: Colors.white.withOpacity(0.3)),
-                            ],
-                          ),
-                        ),
-                      )).toList(),
-                    ),
-                  ],
-
-                  const SizedBox(height: 20),
-
-                  // ── Public / Private ─────────────────────
-                  GestureDetector(
-                    onTap: () => setState(() => _isPublic = !_isPublic),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 14),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.04),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                            color: Colors.white.withOpacity(0.07)),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            _isPublic
-                                ? Icons.public
-                                : Icons.lock_outline,
-                            color: Colors.white54,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  _isPublic ? 'Public' : 'Private',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                                Text(
-                                  _isPublic
-                                      ? 'Anyone can find & join'
-                                      : 'Invite only',
-                                  style: TextStyle(
-                                    color: Colors.white.withOpacity(0.35),
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Switch(
-                            value: _isPublic,
-                            onChanged: (v) =>
-                                setState(() => _isPublic = v),
-                            activeColor: WerColors.gold,
-                            activeTrackColor:
-                                WerColors.gold.withOpacity(0.25),
-                            inactiveThumbColor: Colors.white24,
-                            inactiveTrackColor:
-                                Colors.white.withOpacity(0.08),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 32),
-
-                  // ── Launch button ────────────────────────
-                  SizedBox(
-                    width: double.infinity,
-                    child: GestureDetector(
-                      onTap: _loading ? null : _submit,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        padding:
-                            const EdgeInsets.symmetric(vertical: 16),
-                        decoration: BoxDecoration(
-                          color: _loading
-                              ? Colors.white.withOpacity(0.05)
-                              : const Color(0xFF1A0A2E),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: _loading
-                                ? Colors.white.withOpacity(0.08)
-                                : WerColors.gold.withOpacity(0.4),
-                          ),
-                        ),
-                        child: Center(
-                          child: _loading
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 1.5,
-                                    color: WerColors.gold,
-                                  ),
-                                )
-                              : Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.graphic_eq,
-                                        color: WerColors.gold, size: 18),
-                                    const SizedBox(width: 10),
-                                    Text(
-                                      'Start Echo',
-                                      style: GoogleFonts.manrope(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w700,
-                                        color: WerColors.gold,
-                                        letterSpacing: 0.5,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  COVER PREVIEW SHEET — confirm or retake
-// ─────────────────────────────────────────────────────────────
-class _CoverPreviewSheet extends StatelessWidget {
-  final File image;
-  final VoidCallback onConfirm;
-  final VoidCallback onRetake;
-
-  const _CoverPreviewSheet({
-    required this.image,
-    required this.onConfirm,
-    required this.onRetake,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.72,
-      decoration: const BoxDecoration(
-        color: Color(0xFF0A0116),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Column(
-        children: [
-          // Handle
-          Container(
-            margin: const EdgeInsets.only(top: 10),
-            width: 36,
-            height: 3,
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.15),
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // Label
-          Text(
-            'Cover Preview',
-            style: GoogleFonts.manrope(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: Colors.white70,
-            ),
-          ),
-
-          const SizedBox(height: 20),
-
-          // Image preview
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 32),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: Image.file(
-                  image,
-                  fit: BoxFit.cover,
-                  width: double.infinity,
-                ),
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 24),
-
-          // Action buttons
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 40),
-            child: Row(
-              children: [
-                // Retake
-                Expanded(
-                  child: GestureDetector(
-                    onTap: onRetake,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.04),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                            color: Colors.white.withOpacity(0.1)),
-                      ),
-                      child: const Center(
-                        child: Text(
-                          'Retake',
-                          style: TextStyle(
-                            color: Colors.white54,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 14,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                // Confirm
-                Expanded(
-                  flex: 2,
-                  child: GestureDetector(
-                    onTap: onConfirm,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1A0A2E),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                            color: WerColors.gold.withOpacity(0.4)),
-                      ),
-                      child: Center(
-                        child: Text(
-                          'Use this cover',
-                          style: GoogleFonts.manrope(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: WerColors.gold,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  MINIMAL FORM HELPERS (dark sheet)
-// ─────────────────────────────────────────────────────────────
-class _MinimalLabel extends StatelessWidget {
-  final String text;
-  const _MinimalLabel(this.text);
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text.toUpperCase(),
-      style: TextStyle(
-        color: Colors.white.withOpacity(0.3),
-        fontSize: 10,
-        fontWeight: FontWeight.w600,
-        letterSpacing: 1.2,
-      ),
-    );
-  }
-}
-
-class _MinimalField extends StatelessWidget {
-  final TextEditingController controller;
-  final String hint;
-  final int maxLines;
-  final ValueChanged<String>? onSubmitted;
-  final String? prefixText;
-
-  const _MinimalField({
-    required this.controller,
-    required this.hint,
-    this.maxLines = 1,
-    this.onSubmitted,
-    this.prefixText,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return TextField(
-      controller: controller,
-      maxLines: maxLines,
-      textInputAction: onSubmitted != null
-          ? TextInputAction.done
-          : TextInputAction.next,
-      onSubmitted: onSubmitted,
-      style: const TextStyle(
-        color: Colors.white,
-        fontSize: 14,
-      ),
-      decoration: InputDecoration(
-        hintText: hint,
-        prefixText: prefixText,
-        prefixStyle: const TextStyle(color: WerColors.gold, fontSize: 14),
-        hintStyle: TextStyle(
-          color: Colors.white.withOpacity(0.2),
-          fontSize: 14,
-        ),
-        filled: true,
-        fillColor: Colors.white.withOpacity(0.04),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: Colors.white.withOpacity(0.07)),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: WerColors.gold.withOpacity(0.35)),
-        ),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  ECHO SECTION (Your Echos / Suggested)
-// ─────────────────────────────────────────────────────────────
-class _EchoSection extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final bool isDark;
-  final bool isFollowing;
-
-  const _EchoSection({
-    required this.title,
-    required this.subtitle,
-    required this.isDark,
-    required this.isFollowing,
-  });
-
-  // Membership rows only hold ids, so fetch the rooms themselves
-  Stream<List<Map<String, dynamic>>> _rooms() {
-    if (isFollowing) {
-      return EchoService.streamMyEchos().asyncMap((rows) async {
-        final ids = rows.map((r) => r['echo_id']).toList();
-        if (ids.isEmpty) return <Map<String, dynamic>>[];
-        final res = await Supabase.instance.client
-            .from('echo_rooms')
-            .select()
-            .inFilter('id', ids);
-        return List<Map<String, dynamic>>.from(res);
-      });
-    }
-    return EchoService.streamSuggestedEchos().asyncMap((rooms) async {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid == null) return rooms;
-      final mine = await Supabase.instance.client
-          .from('echo_members')
-          .select('echo_id')
-          .eq('user_id', uid);
-      final joined = {for (final r in mine) r['echo_id']};
-      return rooms.where((r) => !joined.contains(r['id'])).toList();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final double width = isFollowing ? 280 : 160;
-    final double height = isFollowing ? 180 : 160;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: GoogleFonts.manrope(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: isDark ? Colors.white : Colors.black87,
-                ),
-              ),
-              Text(
-                subtitle,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: isDark ? WerColors.darkTextSub : Colors.black45,
-                ),
-              ),
-            ],
-          ),
-        ),
-        SizedBox(
-          height: height,
-          child: StreamBuilder<List<Map<String, dynamic>>>(
-            stream: _rooms(),
-            builder: (context, snap) {
-              final echos = (snap.data ?? []).take(8).toList();
-              if (!isFollowing && echos.isEmpty) {
-                return Center(
-                  child: Text(
-                    snap.connectionState == ConnectionState.waiting
-                        ? 'Loading…'
-                        : 'No suggestions right now',
-                    style: TextStyle(
-                      color: isDark ? WerColors.darkTextSub : Colors.black45,
-                      fontSize: 13,
-                    ),
-                  ),
-                );
-              }
-              return ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                children: [
-                  if (isFollowing) _StartEchoCard(isDark: isDark),
-                  for (final e in echos)
-                    _EchoCard(
-                      key: ValueKey(e['id']),
-                      echo: e,
-                      isDark: isDark,
-                      isFollowing: isFollowing,
-                      width: width,
-                      height: height,
-                    ),
-                ],
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  ECHO CARD — Spotify-style square card
-// ─────────────────────────────────────────────────────────────
-class _EchoCard extends StatefulWidget {
-  final Map<String, dynamic> echo;
-  final bool isDark;
-  final bool isFollowing;
-  final double width;
-  final double height;
-
-  const _EchoCard({
-    super.key,
-    required this.width,
-    required this.height,
-    required this.echo,
-    required this.isDark,
-    required this.isFollowing,
-  });
-
-  @override
-  State<_EchoCard> createState() => _EchoCardState();
-}
-
-class _EchoCardState extends State<_EchoCard> {
-  bool _joined = false;
-  bool _loading = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _joined = widget.isFollowing;
-  }
-
-  Future<void> _toggleJoin() async {
-    if (_loading) return;
-    setState(() => _loading = true);
-    final echoId = widget.echo['id'] as int;
-    if (_joined) {
-      await EchoService.leaveEcho(echoId);
-    } else {
-      await EchoService.joinEcho(echoId);
-    }
-    setState(() {
-      _joined = !_joined;
-      _loading = false;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final e = widget.echo;
-    final isDark = widget.isDark;
-    final coverUrl = e['cover_url'] as String?;
-    final name = e['name'] as String? ?? 'Echo';
-    final memberCount = e['member_count'] as int? ?? 0;
-    final genre = e['genre'] as String? ?? '';
-    final isVerified = e['is_verified'] == true;
-
-    return GestureDetector(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => EchoDetailScreen(echo: e)),
-        );
-      },
-      child: Container(
-        width: widget.width,
-        height: widget.height,
-        margin: const EdgeInsets.only(right: 12),
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(borderRadius: BorderRadius.circular(22)),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-                    coverUrl != null
-                        ? CachedNetworkImage(
-                            imageUrl: coverUrl,
-                            fit: BoxFit.cover,
-                            placeholder: (_, __) => Container(
-                              color: WerColors.purple.withOpacity(0.3),
-                              child: const Icon(Icons.graphic_eq,
-                                  color: WerColors.gold, size: 36),
-                            ),
-                            errorWidget: (_, __, ___) => Container(
-                              color: WerColors.purple.withOpacity(0.3),
-                              child: const Icon(Icons.graphic_eq,
-                                  color: WerColors.gold, size: 36),
-                            ),
-                          )
-                        : Container(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [
-                                  WerColors.purple.withOpacity(0.6),
-                                  const Color(0xFF0D0118),
-                                ],
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                              ),
-                            ),
-                            child: const Center(
-                              child: Icon(Icons.graphic_eq,
-                                  color: WerColors.gold, size: 40),
-                            ),
-                          ),
-                    const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: [0.45, 1.0],
-                          colors: [Colors.transparent, Color(0xF0000000)],
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: 12,
-                      right: 12,
-                      bottom: 12,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            name,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            '${_formatCount(memberCount)} members${genre.isNotEmpty ? ' · $genre' : ''}',
-                            style: const TextStyle(
-                                color: Colors.white70, fontSize: 11),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                    // Join button
-                    Positioned(
-                      top: 10,
-                      right: 10,
-                      child: GestureDetector(
-                        onTap: _toggleJoin,
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: _joined
-                                ? WerColors.gold
-                                : Colors.black.withOpacity(0.6),
-                            borderRadius: BorderRadius.circular(10),
-                            border: _joined
-                                ? null
-                                : Border.all(
-                                    color: WerColors.gold.withOpacity(0.7)),
-                          ),
-                          child: _loading
-                              ? const SizedBox(
-                                  width: 12,
-                                  height: 12,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 1.5, color: Colors.black),
-                                )
-                              : Text(
-                                  _joined ? '✓ In' : '+ Join',
-                                  style: TextStyle(
-                                    color: _joined ? Colors.black : WerColors.gold,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                        ),
-                      ),
-                    ),
-                    // Verified badge
-                    if (isVerified)
-                      Positioned(
-                        top: 10,
-                        left: 10,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: WerColors.gold,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: const Text(
-                            '✓ Official',
-                            style: TextStyle(
-                              color: Colors.black,
-                              fontSize: 8,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  String _formatCount(int count) {
-    if (count >= 1000) return '${(count / 1000).toStringAsFixed(1)}k';
-    return '$count';
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  EVENTS SECTION
-// ─────────────────────────────────────────────────────────────
-class _EventsSection extends StatelessWidget {
-  final bool isDark;
-  const _EventsSection({required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 4),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Events',
-                    style: GoogleFonts.manrope(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: isDark ? Colors.white : Colors.black87,
-                    ),
-                  ),
-                  Text(
-                    'Live shows & concerts',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: isDark ? WerColors.darkTextSub : Colors.black45,
-                    ),
-                  ),
-                ],
-              ),
-              GestureDetector(
-                onTap: () {},
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: WerColors.gold.withOpacity(0.5)),
-                  ),
-                  child: const Text(
-                    'See More',
-                    style: TextStyle(
-                      color: WerColors.gold,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        SizedBox(
-          height: 140,
-          child: StreamBuilder<List<Map<String, dynamic>>>(
-            stream: EventService.streamEvents(),
-            builder: (context, snap) {
-              if (snap.connectionState == ConnectionState.waiting) {
-                return const Center(
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2, color: WerColors.gold),
-                );
-              }
-              final events = (snap.data ?? []).take(4).toList();
-              if (events.isEmpty) {
-                return Center(
-                  child: Text(
-                    'No events right now',
-                    style: TextStyle(
-                      color: isDark ? WerColors.darkTextSub : Colors.black45,
-                      fontSize: 13,
-                    ),
-                  ),
-                );
-              }
-              return ListView.builder(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-                itemCount: events.length,
-                itemBuilder: (_, i) => _EventHorizontalCard(
-                  event: events[i],
-                  isDark: isDark,
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  EVENT HORIZONTAL CARD
-// ─────────────────────────────────────────────────────────────
-class _EventHorizontalCard extends StatefulWidget {
-  final Map<String, dynamic> event;
-  final bool isDark;
-  const _EventHorizontalCard({required this.event, required this.isDark});
-
-  @override
-  State<_EventHorizontalCard> createState() => _EventHorizontalCardState();
-}
-
-class _EventHorizontalCardState extends State<_EventHorizontalCard> {
-  bool _isGoing = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    final attendees = List<String>.from(widget.event['attendees'] ?? []);
-    _isGoing = uid != null && attendees.contains(uid);
-  }
-
-  Future<void> _toggleRsvp() async {
-    final eventId = widget.event['id'] as int;
-    if (_isGoing) {
-      await EventService.cancelRsvp(eventId);
-    } else {
-      await EventService.rsvp(eventId);
-    }
-    setState(() => _isGoing = !_isGoing);
-  }
-
-  String _formatDate(dynamic date) {
-    try {
-      if (date is String) {
-        final d = DateTime.parse(date).toLocal();
-        const months = [
-          'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-          'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-        ];
-        return '${d.day} ${months[d.month - 1]}';
-      }
-      return '';
-    } catch (_) {
-      return '';
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final e = widget.event;
-    final isDark = widget.isDark;
-    final posterUrl = e['poster_url'] as String?;
-
-    return Container(
-      width: 220,
-      margin: const EdgeInsets.only(right: 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        color: isDark
-            ? Colors.white.withOpacity(0.06)
-            : Colors.white.withOpacity(0.8),
-        border:
-            Border.all(color: Colors.white.withOpacity(isDark ? 0.08 : 0.5)),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-          child: Row(
-            children: [
-              Container(
-                width: 80,
-                height: double.infinity,
-                color: WerColors.purple.withOpacity(0.3),
-                child: posterUrl != null
-                    ? CachedNetworkImage(imageUrl: posterUrl, fit: BoxFit.cover)
-                    : const Center(
-                        child: Text('🎤', style: TextStyle(fontSize: 28))),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        e['title'] ?? 'Event',
-                        style: TextStyle(
-                          color: isDark ? Colors.white : Colors.black87,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 4),
-                      if (e['date'] != null)
-                        Text(
-                          _formatDate(e['date']),
-                          style: const TextStyle(
-                            color: WerColors.gold,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      if (e['location'] != null)
-                        Text(
-                          e['location'],
-                          style: TextStyle(
-                            color: isDark
-                                ? WerColors.darkTextSub
-                                : Colors.black45,
-                            fontSize: 10,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      const SizedBox(height: 6),
-                      GestureDetector(
-                        onTap: _toggleRsvp,
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            gradient: _isGoing
-                                ? const LinearGradient(colors: [
-                                    WerColors.goldLight,
-                                    WerColors.gold,
-                                  ])
-                                : null,
-                            borderRadius: BorderRadius.circular(10),
-                            border: _isGoing
-                                ? null
-                                : Border.all(
-                                    color: WerColors.gold.withOpacity(0.5)),
-                          ),
-                          child: Text(
-                            _isGoing ? '✓ Going' : 'RSVP',
-                            style: TextStyle(
-                              color: _isGoing ? Colors.black : WerColors.gold,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
 //  AVATAR WITH LAST SEEN STATUS DOT
 // ─────────────────────────────────────────────────────────────
 class _AvatarWithStatus extends StatelessWidget {
@@ -1831,6 +653,12 @@ class _ChatTabState extends State<_ChatTab> {
 
     return Column(
       children: [
+        ListTile(
+          leading: const Icon(Icons.add_circle, color: WerColors.beige),
+          title: const Text('Start a chat',
+              style: TextStyle(color: WerColors.warmWhite)),
+          onTap: () => _openCompose(context),
+        ),
         // ── Search bar + Compose button ──────────────────────
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -2788,6 +1616,7 @@ class _EchoDetailScreenState extends State<EchoDetailScreen>
               children: [
                 // Posts tab
                 _EchoPostsTab(
+                  canPost: _isMember || _isAdmin,
                   echoId: echoId,
                   isDark: isDark,
                   isAdmin: _isAdmin,
@@ -2795,6 +1624,9 @@ class _EchoDetailScreenState extends State<EchoDetailScreen>
                 // Members tab
                 _EchoMembersTab(
                   echoId: echoId,
+                  canAdd: _isAdmin ||
+                      (_isMember && e['members_can_invite'] == true),
+                  canSee: _isAdmin || e['show_members'] != false,
                   isDark: isDark,
                   isAdmin: _isAdmin,
                   isOwner: _isOwner,
@@ -2846,14 +1678,23 @@ class _EchoPostsTab extends StatelessWidget {
   final int echoId;
   final bool isDark;
   final bool isAdmin;
+  final bool canPost;
   const _EchoPostsTab({
     required this.echoId,
     required this.isDark,
     required this.isAdmin,
+    required this.canPost,
   });
 
   @override
   Widget build(BuildContext context) {
+    return Column(children: [
+      Expanded(child: _posts()),
+      if (canPost) EchoComposer(echoId: echoId),
+    ]);
+  }
+
+  Widget _posts() {
     return StreamBuilder<List<Map<String, dynamic>>>(
       stream: EchoService.streamEchoPosts(echoId),
       builder: (context, snap) {
@@ -2861,6 +1702,11 @@ class _EchoPostsTab extends StatelessWidget {
           return const Center(
             child: CircularProgressIndicator(color: WerColors.gold),
           );
+        }
+        if (snap.hasError) {
+          return Center(
+              child: Text('Could not load posts: ${snap.error}',
+                  style: const TextStyle(color: Color(0xFFFF0000))));
         }
         final posts = snap.data ?? [];
         if (posts.isEmpty) {
@@ -2879,7 +1725,7 @@ class _EchoPostsTab extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'Artist updates will appear here',
+                  'Posts will appear here',
                   style: TextStyle(
                     color: isDark ? WerColors.darkTextSub : Colors.black38,
                   ),
@@ -2894,7 +1740,7 @@ class _EchoPostsTab extends StatelessWidget {
         final sorted = [...pinned, ...rest];
 
         return ListView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 160),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           itemCount: sorted.length,
           itemBuilder: (_, i) => _EchoPostCard(
             post: sorted[i],
@@ -2916,15 +1762,46 @@ class _EchoMembersTab extends StatelessWidget {
   final bool isDark;
   final bool isAdmin;
   final bool isOwner;
+  final bool canAdd;
+  final bool canSee;
   const _EchoMembersTab({
     required this.echoId,
     required this.isDark,
     required this.isAdmin,
     required this.isOwner,
+    required this.canAdd,
+    required this.canSee,
   });
 
   @override
   Widget build(BuildContext context) {
+    return Column(
+      children: [
+        if (canAdd)
+          ListTile(
+            leading: const Icon(Icons.person_add_alt, color: WerColors.beige),
+            title: const Text('Add members',
+                style: TextStyle(color: WerColors.warmWhite)),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => AddEchoMembersScreen(
+                    echoId: echoId, echoName: 'this Echo'),
+              ),
+            ),
+          ),
+        Expanded(
+          child: canSee
+              ? _list()
+              : const Center(
+                  child: Text('The member list is hidden',
+                      style: TextStyle(color: WerColors.darkTextSub))),
+        ),
+      ],
+    );
+  }
+
+  Widget _list() {
     return StreamBuilder<List<Map<String, dynamic>>>(
       stream: EchoService.streamEchoMembers(echoId),
       builder: (context, snap) {
@@ -3221,7 +2098,7 @@ class _MemberActionsSheet extends StatelessWidget {
           // Remove from room
           _AdminActionTile(
             icon: Icons.person_remove_outlined,
-            label: 'Remove from Room',
+            label: 'Remove from Echo',
             color: Colors.redAccent,
             isDark: isDark,
             onTap: () async {
@@ -3230,7 +2107,7 @@ class _MemberActionsSheet extends StatelessWidget {
                 context: context,
                 builder: (_) => _ConfirmDialog(
                   title: 'Remove Member',
-                  message: 'Remove $displayName from this Echo room?',
+                  message: 'Remove $displayName from this Echo?',
                   confirmLabel: 'Remove',
                   isDark: isDark,
                 ),
@@ -3297,7 +2174,7 @@ class _EchoAdminSheet extends StatelessWidget {
           // Edit room
           _AdminActionTile(
             icon: Icons.edit_outlined,
-            label: 'Edit Room Details',
+            label: 'Edit Echo details',
             color: WerColors.gold,
             isDark: isDark,
             onTap: () {
@@ -3306,8 +2183,7 @@ class _EchoAdminSheet extends StatelessWidget {
                 context: context,
                 isScrollControlled: true,
                 backgroundColor: Colors.transparent,
-                builder: (_) =>
-                    _EditEchoSheet(echo: echo, isDark: isDark),
+                builder: (_) => EchoFormSheet(echo: echo),
               );
             },
           ),
@@ -3353,7 +2229,7 @@ class _EchoAdminSheet extends StatelessWidget {
           if (isOwner)
             _AdminActionTile(
               icon: Icons.delete_outline,
-              label: 'Delete Echo Room',
+              label: 'Delete Echo',
               color: Colors.redAccent,
               isDark: isDark,
               onTap: () async {
@@ -3361,7 +2237,7 @@ class _EchoAdminSheet extends StatelessWidget {
                 final confirm = await showDialog<bool>(
                   context: context,
                   builder: (_) => _ConfirmDialog(
-                    title: 'Delete Echo Room',
+                    title: 'Delete Echo',
                     message:
                         'This will permanently delete "$name" and all its posts. This cannot be undone.',
                     confirmLabel: 'Delete',
@@ -3375,405 +2251,6 @@ class _EchoAdminSheet extends StatelessWidget {
                 }
               },
             ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
-//  EDIT ECHO SHEET
-// ─────────────────────────────────────────────────────────────
-class _EditEchoSheet extends StatefulWidget {
-  final Map<String, dynamic> echo;
-  final bool isDark;
-  const _EditEchoSheet({required this.echo, required this.isDark});
-
-  @override
-  State<_EditEchoSheet> createState() => _EditEchoSheetState();
-}
-
-class _EditEchoSheetState extends State<_EditEchoSheet> {
-  late TextEditingController _nameCtrl;
-  late TextEditingController _descCtrl;
-  final _tagCtrl = TextEditingController();
-  late bool _isPublic;
-  List<String> _tags = [];
-  File? _pendingCover;
-  File? _newCover;
-  bool _loading = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _nameCtrl = TextEditingController(text: widget.echo['name'] as String? ?? '');
-    _descCtrl = TextEditingController(text: widget.echo['description'] as String? ?? '');
-    _isPublic = widget.echo['is_public'] != false;
-    // Pre-fill tags from existing genre string if any
-    final existingGenre = widget.echo['genre'] as String? ?? '';
-    if (existingGenre.isNotEmpty) _tags = [existingGenre];
-  }
-
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    _descCtrl.dispose();
-    _tagCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pickCover() async {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-    if (picked == null) return;
-    final compressed = await FlutterImageCompress.compressAndGetFile(
-      picked.path,
-      '${(await getTemporaryDirectory()).path}/echo_cover_edit_preview.jpg',
-      quality: 80,
-      minWidth: 800,
-      minHeight: 800,
-    );
-    if (compressed != null && mounted) {
-      setState(() => _pendingCover = File(compressed.path));
-      _showCoverPreview();
-    }
-  }
-
-  void _showCoverPreview() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (_) => _CoverPreviewSheet(
-        image: _pendingCover!,
-        onConfirm: () {
-          setState(() {
-            _newCover = _pendingCover;
-            _pendingCover = null;
-          });
-          Navigator.pop(context);
-        },
-        onRetake: () {
-          Navigator.pop(context);
-          _pickCover();
-        },
-      ),
-    );
-  }
-
-  void _addTag(String raw) {
-    final tag = raw.trim().replaceAll('#', '').toLowerCase();
-    if (tag.isEmpty || _tags.contains(tag) || _tags.length >= 6) return;
-    setState(() => _tags.add(tag));
-    _tagCtrl.clear();
-  }
-
-  void _removeTag(String tag) => setState(() => _tags.remove(tag));
-
-  Future<void> _save() async {
-    setState(() => _loading = true);
-    try {
-      await EchoService.updateEcho(
-        echoId:       widget.echo['id'] as int,
-        name:         _nameCtrl.text.trim(),
-        description:  _descCtrl.text.trim().isEmpty ? null : _descCtrl.text.trim(),
-        genre:        _tags.isNotEmpty ? _tags.first : '',
-        isPublic:     _isPublic,
-        newCoverImage: _newCover,
-      );
-      if (mounted) {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Room updated'),
-            backgroundColor: const Color(0xFF1A0A2E),
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Error: $e')));
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final existingCover = widget.echo['cover_url'] as String?;
-
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.85,
-      decoration: const BoxDecoration(
-        color: Color(0xFF0A0116),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Column(
-        children: [
-          // Handle
-          Container(
-            margin: const EdgeInsets.only(top: 10),
-            width: 36,
-            height: 3,
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.15),
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          // Header
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
-            child: Row(
-              children: [
-                Text(
-                  'Edit Room',
-                  style: GoogleFonts.manrope(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 17,
-                    color: Colors.white,
-                  ),
-                ),
-                const Spacer(),
-                GestureDetector(
-                  onTap: () => Navigator.pop(context),
-                  child: Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.06),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Icon(Icons.close, color: Colors.white54, size: 16),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 24, 20, 40),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Cover picker with preview
-                  Center(
-                    child: GestureDetector(
-                      onTap: _pickCover,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 250),
-                        width: 110,
-                        height: 110,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(18),
-                          color: Colors.white.withOpacity(0.04),
-                          border: Border.all(
-                            color: (_newCover != null || existingCover != null)
-                                ? WerColors.gold.withOpacity(0.4)
-                                : Colors.white.withOpacity(0.1),
-                          ),
-                          image: _newCover != null
-                              ? DecorationImage(
-                                  image: FileImage(_newCover!), fit: BoxFit.cover)
-                              : existingCover != null
-                                  ? DecorationImage(
-                                      image: CachedNetworkImageProvider(existingCover),
-                                      fit: BoxFit.cover)
-                                  : null,
-                        ),
-                        child: (_newCover == null && existingCover == null)
-                            ? Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(Icons.add_photo_alternate_outlined,
-                                      color: Colors.white.withOpacity(0.3), size: 28),
-                                  const SizedBox(height: 6),
-                                  Text('Cover Art',
-                                      style: TextStyle(
-                                          color: Colors.white.withOpacity(0.25),
-                                          fontSize: 11)),
-                                ],
-                              )
-                            : Align(
-                                alignment: Alignment.bottomRight,
-                                child: Container(
-                                  margin: const EdgeInsets.all(6),
-                                  padding: const EdgeInsets.all(5),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withOpacity(0.7),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: const Icon(Icons.edit,
-                                      color: WerColors.gold, size: 12),
-                                ),
-                              ),
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 28),
-
-                  _MinimalLabel('Room Name'),
-                  const SizedBox(height: 8),
-                  _MinimalField(controller: _nameCtrl, hint: 'Room name'),
-
-                  const SizedBox(height: 20),
-
-                  _MinimalLabel('Description'),
-                  const SizedBox(height: 8),
-                  _MinimalField(
-                      controller: _descCtrl,
-                      hint: 'What\'s this room about?',
-                      maxLines: 3),
-
-                  const SizedBox(height: 20),
-
-                  _MinimalLabel('Tags  (max 6)'),
-                  const SizedBox(height: 8),
-                  _MinimalField(
-                    controller: _tagCtrl,
-                    hint: '#afrobeats  #kampala',
-                    onSubmitted: _addTag,
-                    prefixText: '#',
-                  ),
-                  if (_tags.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: _tags.map((tag) => GestureDetector(
-                        onTap: () => _removeTag(tag),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.05),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                                color: Colors.white.withOpacity(0.12)),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text('#$tag',
-                                  style: const TextStyle(
-                                      color: Colors.white70, fontSize: 12)),
-                              const SizedBox(width: 6),
-                              Icon(Icons.close,
-                                  size: 12,
-                                  color: Colors.white.withOpacity(0.3)),
-                            ],
-                          ),
-                        ),
-                      )).toList(),
-                    ),
-                  ],
-
-                  const SizedBox(height: 20),
-
-                  // Public / Private
-                  GestureDetector(
-                    onTap: () => setState(() => _isPublic = !_isPublic),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 14),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.04),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.white.withOpacity(0.07)),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            _isPublic ? Icons.public : Icons.lock_outline,
-                            color: Colors.white54,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  _isPublic ? 'Public' : 'Private',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                                Text(
-                                  _isPublic ? 'Anyone can find & join' : 'Invite only',
-                                  style: TextStyle(
-                                    color: Colors.white.withOpacity(0.35),
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Switch(
-                            value: _isPublic,
-                            onChanged: (v) => setState(() => _isPublic = v),
-                            activeColor: WerColors.gold,
-                            activeTrackColor: WerColors.gold.withOpacity(0.25),
-                            inactiveThumbColor: Colors.white24,
-                            inactiveTrackColor: Colors.white.withOpacity(0.08),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 32),
-
-                  // Save button
-                  SizedBox(
-                    width: double.infinity,
-                    child: GestureDetector(
-                      onTap: _loading ? null : _save,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        decoration: BoxDecoration(
-                          color: _loading
-                              ? Colors.white.withOpacity(0.05)
-                              : const Color(0xFF1A0A2E),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: _loading
-                                ? Colors.white.withOpacity(0.08)
-                                : WerColors.gold.withOpacity(0.4),
-                          ),
-                        ),
-                        child: Center(
-                          child: _loading
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 1.5, color: WerColors.gold),
-                                )
-                              : Text(
-                                  'Save Changes',
-                                  style: GoogleFonts.manrope(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                    color: WerColors.gold,
-                                    letterSpacing: 0.5,
-                                  ),
-                                ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
         ],
       ),
     );
@@ -3833,7 +2310,7 @@ class _EchoPostCard extends StatelessWidget {
                   context: context,
                   builder: (_) => _ConfirmDialog(
                     title: 'Delete Post',
-                    message: 'Remove this post from the Echo room?',
+                    message: 'Remove this post from the Echo?',
                     confirmLabel: 'Delete',
                     isDark: isDark,
                     destructive: true,
@@ -4189,69 +2666,6 @@ class _ConfirmDialog extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────
 //  DM CHAT SCREEN — placeholder
 // ─────────────────────────────────────────────────────────────
-class DmChatScreen extends StatelessWidget {
-  final String conversationId;
-  final Map<String, dynamic> otherUser;
-  const DmChatScreen({
-    super.key,
-    required this.conversationId,
-    required this.otherUser,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final displayName = otherUser['display_name'] as String? ?? 'User';
-    final photoUrl = otherUser['photo_url'] as String?;
-
-    return Scaffold(
-      backgroundColor:
-          isDark ? const Color(0xFF0D0118) : const Color(0xFFF5F0FF),
-      appBar: AppBar(
-        backgroundColor:
-            isDark ? const Color(0xFF0D0118) : const Color(0xFFF5F0FF),
-        elevation: 0,
-        leading: GestureDetector(
-          onTap: () => Navigator.pop(context),
-          child: const Icon(Icons.arrow_back, color: WerColors.gold),
-        ),
-        title: Row(
-          children: [
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: WerColors.purple.withOpacity(0.3),
-              backgroundImage: photoUrl != null
-                  ? CachedNetworkImageProvider(photoUrl)
-                  : null,
-              child: photoUrl == null
-                  ? Text(displayName[0].toUpperCase(),
-                      style: const TextStyle(color: WerColors.gold))
-                  : null,
-            ),
-            const SizedBox(width: 10),
-            Text(
-              displayName,
-              style: GoogleFonts.manrope(
-                color: isDark ? Colors.white : Colors.black87,
-                fontWeight: FontWeight.w700,
-                fontSize: 16,
-              ),
-            ),
-          ],
-        ),
-      ),
-      body: Center(
-        child: Text(
-          '💬 Chat UI — coming soon',
-          style: TextStyle(
-            color: isDark ? WerColors.darkTextSub : Colors.black45,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 // ─────────────────────────────────────────────────────────────
 //  SONG TAG PICKER
 // ─────────────────────────────────────────────────────────────

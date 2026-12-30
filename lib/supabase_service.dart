@@ -1424,6 +1424,35 @@ class EchoService {
         .map((rows) => rows.cast<Map<String, dynamic>>());
   }
 
+  /// Echos I own or joined, newest first. Throws on failure.
+  static Future<List<Map<String, dynamic>>> fetchMyEchos() async {
+    if (_uid == null) return [];
+    final rows = await _db
+        .from('echo_members')
+        .select('echo_id')
+        .eq('user_id', _uid!);
+    final ids = [for (final r in rows) r['echo_id'] as int];
+    final rooms = await _db
+        .from('echo_rooms')
+        .select()
+        .or(ids.isEmpty
+            ? 'owner_id.eq.$_uid'
+            : 'owner_id.eq.$_uid,id.in.(${ids.join(',')})')
+        .order('created_at', ascending: false);
+    return List<Map<String, dynamic>>.from(rooms);
+  }
+
+  /// Public Echos, biggest first. Throws on failure.
+  static Future<List<Map<String, dynamic>>> fetchPublicEchos() async {
+    final rooms = await _db
+        .from('echo_rooms')
+        .select()
+        .neq('is_public', false)
+        .order('member_count', ascending: false)
+        .limit(30);
+    return List<Map<String, dynamic>>.from(rooms);
+  }
+
   /// All public rooms ordered by member count (suggested)
   static Stream<List<Map<String, dynamic>>> streamSuggestedEchos() {
     return _db
@@ -1528,14 +1557,16 @@ class EchoService {
   // ── Room CRUD ─────────────────────────────────────────────
 
   /// Create a new Echo room. Creator is automatically set as owner.
-  static Future<void> createEcho({
+  static Future<Map<String, dynamic>?> createEcho({
     required String name,
-    required String genre,
+    List<String> tags = const [],
+    bool membersCanInvite = false,
+    bool showMembers = true,
     String? description,
     bool isPublic = true,
     File? coverImage,
   }) async {
-    if (_uid == null) return;
+    if (_uid == null) return null;
     try {
       String? coverUrl;
       if (coverImage != null) {
@@ -1546,12 +1577,18 @@ class EchoService {
           fileName:    '${_uid}_${ts}_cover.jpg',
           contentType: 'image/jpeg',
         );
+        if (coverUrl == null) {
+          throw Exception('Cover upload to R2 failed. Try without a photo.');
+        }
       }
 
       // Insert room
       final room = await _db.from('echo_rooms').insert({
         'name':         name,
-        'genre':        genre,
+        'genre':        tags.isNotEmpty ? tags.first : '',
+        'tags':         tags,
+        'members_can_invite': membersCanInvite,
+        'show_members': showMembers,
         'description':  description,
         'is_public':    isPublic,
         'cover_url':    coverUrl,
@@ -1559,7 +1596,7 @@ class EchoService {
         'member_count': 1,
         'is_verified':  false,
         'created_at':   DateTime.now().toIso8601String(),
-      }).select('id').single();
+      }).select().single();
 
       final echoId = room['id'] as int;
 
@@ -1573,6 +1610,7 @@ class EchoService {
       });
 
       print('EchoService.createEcho OK — id: $echoId');
+      return room;
     } catch (e) {
       print('EchoService.createEcho error: $e');
       rethrow;
@@ -1583,7 +1621,9 @@ class EchoService {
   static Future<void> updateEcho({
     required int echoId,
     required String name,
-    required String genre,
+    required List<String> tags,
+    required bool membersCanInvite,
+    required bool showMembers,
     String? description,
     bool isPublic = true,
     File? newCoverImage,
@@ -1603,7 +1643,10 @@ class EchoService {
 
       final data = <String, dynamic>{
         'name':        name,
-        'genre':       genre,
+        'genre':       tags.isNotEmpty ? tags.first : '',
+        'tags':        tags,
+        'members_can_invite': membersCanInvite,
+        'show_members': showMembers,
         'description': description,
         'is_public':   isPublic,
         'updated_at':  DateTime.now().toIso8601String(),
@@ -1616,6 +1659,34 @@ class EchoService {
       print('EchoService.updateEcho error: $e');
       rethrow;
     }
+  }
+
+  /// Ids of everyone already in an Echo
+  static Future<Set<String>> memberIds(int echoId) async {
+    final rows = await _db
+        .from('echo_members')
+        .select('user_id')
+        .eq('echo_id', echoId);
+    return {for (final r in rows) r['user_id'] as String};
+  }
+
+  /// Add people to an Echo as regular members
+  static Future<void> addMembers(int echoId, List<String> userIds) async {
+    if (_uid == null || userIds.isEmpty) return;
+    await _db.from('echo_members').upsert([
+      for (final id in userIds)
+        {
+          'echo_id':   echoId,
+          'user_id':   id,
+          'role':      'member',
+          'is_muted':  false,
+          'joined_at': DateTime.now().toIso8601String(),
+        }
+    ], onConflict: 'echo_id,user_id', ignoreDuplicates: true);
+    final all = await memberIds(echoId);
+    await _db
+        .from('echo_rooms')
+        .update({'member_count': all.length}).eq('id', echoId);
   }
 
   /// Delete entire Echo room and all its posts (owner only)
@@ -1656,6 +1727,9 @@ class EchoService {
           fileName:    '${_uid}_${ts}.jpg',
           contentType: 'image/jpeg',
         );
+      }
+      if (image != null && imageUrl == null) {
+        throw Exception('Photo upload to R2 failed');
       }
       await _db.from('echo_posts').insert({
         'echo_id':        echoId,
@@ -1890,8 +1964,7 @@ class DmService {
     );
 
     if (voiceUrl == null) {
-      debugPrint('Voice upload failed');
-      return;
+      throw Exception('Voice upload failed');
     }
 
     await _supabase.from('dm_messages').insert({
@@ -1942,8 +2015,7 @@ class DmService {
     );
 
     if (imageUrl == null) {
-      debugPrint('Image upload failed');
-      return;
+      throw Exception('Image upload failed');
     }
 
     await _supabase.from('dm_messages').insert({

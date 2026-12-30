@@ -78,6 +78,16 @@ class _DmChatScreenState extends State<DmChatScreen>
 
   String get _me => DmService.currentUserId;
 
+  Future<void> _try(Future<void> Function() send) async {
+    try {
+      await send();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Not sent: $e')));
+    }
+  }
+
   // ──────────────────────────────────────────────────────────────────────────
   @override
   void initState() {
@@ -160,10 +170,10 @@ class _DmChatScreenState extends State<DmChatScreen>
     final text = _textCtrl.text.trim();
     if (text.isEmpty) return;
     _textCtrl.clear();
-    final rid = _replyingTo?['id'] as String?;
+    final rid = _replyingTo?['id']?.toString();
     setState(() => _replyingTo = null);
-    await DmService.sendTextMessage(
-        widget.conversationId, text, replyToId: rid);
+    await _try(() => DmService.sendTextMessage(
+        widget.conversationId, text, replyToId: rid));
     _scrollToBottom();
   }
 
@@ -199,8 +209,8 @@ class _DmChatScreenState extends State<DmChatScreen>
     if (path == null) return;
     final file = File(path);
     if (!await file.exists()) return;
-    await DmService.sendVoiceMessage(
-        widget.conversationId, file, _recDuration);
+    await _try(() => DmService.sendVoiceMessage(
+        widget.conversationId, file, _recDuration));
     _scrollToBottom();
   }
 
@@ -213,7 +223,7 @@ class _DmChatScreenState extends State<DmChatScreen>
 
   Future<void> _sendSong(Map<String, dynamic> song) async {
     setState(() => _showSongPicker = false);
-    await DmService.sendSongMessage(widget.conversationId, song);
+    await _try(() => DmService.sendSongMessage(widget.conversationId, song));
     _scrollToBottom();
   }
 
@@ -221,8 +231,8 @@ class _DmChatScreenState extends State<DmChatScreen>
     final picked = await ImagePicker()
         .pickImage(source: ImageSource.gallery, imageQuality: 80);
     if (picked == null) return;
-    await DmService.sendImageMessage(
-        widget.conversationId, File(picked.path));
+    await _try(() => DmService.sendImageMessage(
+        widget.conversationId, File(picked.path)));
     _scrollToBottom();
   }
 
@@ -252,7 +262,7 @@ class _DmChatScreenState extends State<DmChatScreen>
       } else if (v == 'react') {
         _showReactions(ctx, msg);
       } else if (v == 'delete') {
-        DmService.deleteMessage(msg['id'] as String);
+        DmService.deleteMessage(msg['id'].toString());
       }
     });
   }
@@ -291,7 +301,7 @@ class _DmChatScreenState extends State<DmChatScreen>
             return GestureDetector(
               onTap: () {
                 Navigator.pop(context);
-                DmService.reactToMessage(msg['id'] as String, emojis[i]);
+                DmService.reactToMessage(msg['id'].toString(), emojis[i]);
               },
               child: Text(emojis[i], style: const TextStyle(fontSize: 28))
                   .animate()
@@ -313,7 +323,7 @@ class _DmChatScreenState extends State<DmChatScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0D0118),
+      backgroundColor: const Color(0xFF1C1C1E),
       appBar: _buildAppBar(),
       body: Column(children: [
         Expanded(child: _buildList()),
@@ -334,7 +344,7 @@ class _DmChatScreenState extends State<DmChatScreen>
         widget.otherUser['last_seen'] as String?);
 
     return AppBar(
-      backgroundColor: const Color(0xFF0D0118),
+      backgroundColor: const Color(0xFF1C1C1E),
       elevation: 0,
       leadingWidth: 40,
       leading: IconButton(
@@ -629,7 +639,7 @@ class _DmChatScreenState extends State<DmChatScreen>
       child: Container(
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
         decoration: BoxDecoration(
-          color: const Color(0xFF0D0118),
+          color: const Color(0xFF1C1C1E),
           border: Border(
               top: BorderSide(
                   color: Colors.white.withOpacity(0.07))),
